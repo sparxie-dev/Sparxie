@@ -9,6 +9,12 @@
 </p>
 
 <p align="center">
+  <a href="https://sparxie.dev"><strong>官网 sparxie.dev</strong></a> ·
+  <a href="https://sparxie.dev/docs/getting-started/">使用文档</a> ·
+  <a href="https://sparxie.dev/download/">下载</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/sparxie-dev/Sparxie/releases/latest">
     <img src="https://img.shields.io/github/v/release/sparxie-dev/Sparxie?display_name=tag&label=Release" alt="Latest Release">
   </a>
