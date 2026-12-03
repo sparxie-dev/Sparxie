@@ -155,6 +155,15 @@ internal sealed class TrayIcon : IDisposable
 
     private void ShowMenu()
     {
+        // Win32 弹出菜单不受 XAML 主题影响；uxtheme #104/#135/#136 为未公开导出，1903 起 #135 才是 SetPreferredAppMode。
+        // 每次弹出前刷新，系统浅/深色切换后无需重启即生效（HWND_MESSAGE 收不到 WM_SETTINGCHANGE）。
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 18362))
+        {
+            SetPreferredAppMode(1); // AllowDark
+            RefreshImmersiveColorPolicyState();
+            FlushMenuThemes();
+        }
+
         var menu = CreatePopupMenu();
         AppendMenu(menu, MF_STRING, CmdShow, "显示 Sparxie");
         AppendMenu(menu, MF_SEPARATOR, 0, null);
@@ -266,6 +275,15 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#104")]
+    private static extern void RefreshImmersiveColorPolicyState();
+
+    [DllImport("uxtheme.dll", EntryPoint = "#135")]
+    private static extern int SetPreferredAppMode(int mode);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#136")]
+    private static extern void FlushMenuThemes();
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? moduleName);
