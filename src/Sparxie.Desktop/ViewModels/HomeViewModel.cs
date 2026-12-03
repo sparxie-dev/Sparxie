@@ -16,6 +16,9 @@ public sealed class HomeViewModel : ObservableObject
     private string _statusMessage = "准备就绪";
     private bool _isLaunching;
     private readonly HashSet<GameKey> _activeGames = new();
+    private LauncherSession? _zzzRunningSession;
+    private bool _isZzzTouchMode = true;
+    private bool _isSwitchingLayoutMode;
 
     /// <summary>
     /// 当前页面游戏的进程监视：检测只绑定到当前选中的游戏（<see cref="SelectedGame"/>），换游戏就换盯的进程；
@@ -38,6 +41,7 @@ public sealed class HomeViewModel : ObservableObject
         SelectGameCommand = new ParameterRelayCommand(SelectGame);
         SelectProfileCommand = new ParameterRelayCommand(SelectProfile);
         LaunchCommand = new AsyncRelayCommand(LaunchAsync, () => SelectedProfile is not null && !IsLaunching && !IsSelectedGameActive);
+        ToggleZzzLayoutModeCommand = new AsyncRelayCommand(ToggleZzzLayoutModeAsync, () => CanToggleZzzLayoutMode);
         Refresh();
         try
         {
@@ -228,6 +232,23 @@ public sealed class HomeViewModel : ObservableObject
 
     public AsyncRelayCommand LaunchCommand { get; }
 
+    public AsyncRelayCommand ToggleZzzLayoutModeCommand { get; }
+
+    /// <summary>当前存在由 Sparxie 启动且已注入触屏 Runtime 的绝区零运行中会话。</summary>
+    public bool HasRunningZzzTouchSession => _zzzRunningSession is { IsTerminal: false };
+
+    public bool CanToggleZzzLayoutMode => HasRunningZzzTouchSession && !_isSwitchingLayoutMode;
+
+    public bool ShowZzzLayoutToggle => SelectedGame == (GameKey)GameType.ZenlessZoneZero && HasRunningZzzTouchSession;
+
+    public bool IsZzzTouchMode => _isZzzTouchMode;
+
+    public string ZzzLayoutModeLabel => _isZzzTouchMode ? "切到 PC 键鼠" : "切到触屏";
+
+    public string ZzzLayoutModeGlyph => _isZzzTouchMode ? "\uE765" : "\uE928";
+
+    public string ZzzLayoutModeAutomationName => _isZzzTouchMode ? "绝区零热切换到 PC 键鼠模式" : "绝区零热切换到触屏模式";
+
     /// <summary>某个游戏会话进入 Running（注入成功、游戏已在运行）时触发，用于“启动后窗口行为”。</summary>
     public event Action? GameRunning;
 
@@ -244,6 +265,7 @@ public sealed class HomeViewModel : ObservableObject
             PersistSelectedGame(value);
             RefreshProfiles();
             RebuildEntries();
+            OnPropertyChanged(nameof(ShowZzzLayoutToggle));
             _ = LoadBackgroundAsync(value);
             _ = RefreshGameProcessAsync();
         }
@@ -885,6 +907,13 @@ public sealed class HomeViewModel : ObservableObject
 
                 if (ev.State == "Running")
                 {
+                    if (game == (GameKey)GameType.ZenlessZoneZero && !session.Profile.DisableTouchUi)
+                    {
+                        _zzzRunningSession = session;
+                        _isZzzTouchMode = true;
+                        RaiseZzzLayoutModeState();
+                    }
+
                     GameRunning?.Invoke();
                 }
 
@@ -900,9 +929,66 @@ public sealed class HomeViewModel : ObservableObject
         }
         finally
         {
+            if (ReferenceEquals(_zzzRunningSession, session))
+            {
+                _zzzRunningSession = null;
+                _isZzzTouchMode = true;
+                RaiseZzzLayoutModeState();
+            }
+
             // 终态事件、事件流中断或结束，都不再认为该游戏在运行。
             SetGameActive(game, false);
         }
+    }
+
+    private async Task ToggleZzzLayoutModeAsync()
+    {
+        var session = _zzzRunningSession;
+        if (session is null || session.IsTerminal || _isSwitchingLayoutMode)
+        {
+            return;
+        }
+
+        var targetMode = _isZzzTouchMode ? LayoutMode.Pc : LayoutMode.Touch;
+        _isSwitchingLayoutMode = true;
+        RaiseZzzLayoutModeState();
+        try
+        {
+            var response = await session.SetLayoutModeAsync(targetMode).ConfigureAwait(true);
+            if (response.Applied)
+            {
+                _isZzzTouchMode = targetMode == LayoutMode.Touch;
+                StatusMessage = _isZzzTouchMode ? "绝区零已切换为触屏模式" : "绝区零已切换为 PC 键鼠模式";
+            }
+            else
+            {
+                StatusMessage = string.IsNullOrWhiteSpace(response.Message)
+                    ? "热切换布局模式失败"
+                    : $"热切换布局模式失败：{response.Message}";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"热切换布局模式失败：{ex.Message}";
+            DesktopLog.Write("热切换绝区零布局模式失败", ex);
+        }
+        finally
+        {
+            _isSwitchingLayoutMode = false;
+            RaiseZzzLayoutModeState();
+        }
+    }
+
+    private void RaiseZzzLayoutModeState()
+    {
+        OnPropertyChanged(nameof(HasRunningZzzTouchSession));
+        OnPropertyChanged(nameof(CanToggleZzzLayoutMode));
+        OnPropertyChanged(nameof(ShowZzzLayoutToggle));
+        OnPropertyChanged(nameof(IsZzzTouchMode));
+        OnPropertyChanged(nameof(ZzzLayoutModeLabel));
+        OnPropertyChanged(nameof(ZzzLayoutModeGlyph));
+        OnPropertyChanged(nameof(ZzzLayoutModeAutomationName));
+        ToggleZzzLayoutModeCommand.NotifyCanExecuteChanged();
     }
 
     private static string FormatGame(GameKey game) => GameNames.Display(game);

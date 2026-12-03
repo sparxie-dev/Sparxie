@@ -75,6 +75,16 @@ public sealed class HostService : SparxieHost.SparxieHostBase
                         case "set_target_fps" when session.IsRunning:
                             session.SetTargetFps(command.TargetFps);
                             break;
+                        case "set_layout_mode" when session.IsRunning:
+                            try
+                            {
+                                session.SetLayoutMode(command.LayoutMode);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogWarning(ex, "热切换布局模式失败: mode={Mode}", command.LayoutMode);
+                            }
+                            break;
                         case "shutdown":
                             // 预留：停止会话命令（首版 UI 不提供）
                             break;

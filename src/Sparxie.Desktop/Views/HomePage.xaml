@@ -223,27 +223,44 @@
                     </Grid>
                 </Border>
 
-                <!-- 系统强调色按钮样式（悬停/按下由 SystemAccentColor 的亮/暗变体自动派生）+ 圆角 + 双箭头图标。 -->
-                <Grid Grid.Column="2" Width="320" Height="68" CornerRadius="34"
-                      Background="{StaticResource GlassOverlayBrush}">
-                    <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                            BorderThickness="0" CornerRadius="34" FontSize="22" FontWeight="Bold"
-                            Style="{ThemeResource AccentButtonStyle}"
-                            Command="{Binding Home.LaunchCommand}"
-                            AutomationProperties.Name="{Binding Home.LaunchAutomationName}">
-                        <Button.Resources>
-                            <StaticResource x:Key="AccentButtonBackground" ResourceKey="StartButtonBrush" />
-                            <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="StartButtonHoverBrush" />
-                            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="StartButtonPressedBrush" />
-                            <StaticResource x:Key="AccentButtonForeground" ResourceKey="StartButtonForegroundBrush" />
-                            <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="StartButtonForegroundBrush" />
-                            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="StartButtonForegroundBrush" />
-                        </Button.Resources>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock VerticalAlignment="Center" Text="{Binding Home.LaunchLabel}" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
+                <!-- 右下操作区：绝区零触屏会话运行中时在启动按钮左侧显示热切换胶囊；主按钮为系统强调色胶囊。 -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12">
+                    <Border Height="68" CornerRadius="34"
+                            Background="{StaticResource GlassAcrylicBrush}"
+                            BorderBrush="{StaticResource GlassStrokeBrush}" BorderThickness="1"
+                            Visibility="{Binding Home.ShowZzzLayoutToggle, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Button Height="68" MinWidth="176" Padding="22,0" CornerRadius="34"
+                                Background="Transparent" BorderThickness="0" Foreground="White"
+                                Command="{Binding Home.ToggleZzzLayoutModeCommand}"
+                                AutomationProperties.Name="{Binding Home.ZzzLayoutModeAutomationName}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="{Binding Home.ZzzLayoutModeGlyph}" FontSize="18" />
+                                <TextBlock VerticalAlignment="Center" FontSize="17" FontWeight="SemiBold"
+                                           Text="{Binding Home.ZzzLayoutModeLabel}" />
+                            </StackPanel>
+                        </Button>
+                    </Border>
+                    <Grid Width="320" Height="68" CornerRadius="34"
+                          Background="{StaticResource GlassOverlayBrush}">
+                        <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                BorderThickness="0" CornerRadius="34" FontSize="22" FontWeight="Bold"
+                                Style="{ThemeResource AccentButtonStyle}"
+                                Command="{Binding Home.LaunchCommand}"
+                                AutomationProperties.Name="{Binding Home.LaunchAutomationName}">
+                            <Button.Resources>
+                                <StaticResource x:Key="AccentButtonBackground" ResourceKey="StartButtonBrush" />
+                                <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="StartButtonHoverBrush" />
+                                <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="StartButtonPressedBrush" />
+                                <StaticResource x:Key="AccentButtonForeground" ResourceKey="StartButtonForegroundBrush" />
+                                <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="StartButtonForegroundBrush" />
+                                <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="StartButtonForegroundBrush" />
+                            </Button.Resources>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock VerticalAlignment="Center" Text="{Binding Home.LaunchLabel}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </StackPanel>
             </Grid>
         </StackPanel>
     </Grid>

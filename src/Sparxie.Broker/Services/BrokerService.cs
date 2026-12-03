@@ -5,6 +5,7 @@ using Sparxie.Broker.Hosting;
 using Sparxie.Broker.Sessions;
 using Sparxie.Broker.Validation;
 using Sparxie.Contracts.Errors;
+using Sparxie.Contracts.Models;
 using Sparxie.Contracts.Rpc;
 using Sparxie.Infrastructure.Plugins;
 
@@ -163,6 +164,81 @@ public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
             Stage = (int)StageCode.Running,
             ErrorCode = (int)ErrorCode.None,
             Message = "热调已下发",
+        };
+    }
+
+    public override async Task<SetLayoutModeResponse> SetLayoutMode(SetLayoutModeRequest request, ServerCallContext context)
+    {
+        if (string.IsNullOrWhiteSpace(request.RequestId))
+        {
+            return new SetLayoutModeResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.Validation,
+                ErrorCode = (int)ErrorCode.InvalidArgument,
+                Message = "requestId 不能为空",
+            };
+        }
+
+        if (request.Mode is < (int)LayoutMode.Pc or > (int)LayoutMode.Toggle)
+        {
+            return new SetLayoutModeResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.Validation,
+                ErrorCode = (int)ErrorCode.InvalidArgument,
+                Message = "mode 必须为 0（PC）、1（触屏）或 2（切换）",
+            };
+        }
+
+        if (!_registry.TryGet(request.SessionId, out var session))
+        {
+            return new SetLayoutModeResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.HostFault,
+                ErrorCode = (int)ErrorCode.SessionNotFound,
+                Message = "会话不存在",
+            };
+        }
+
+        if (!string.Equals(session.Game, GameIds.ZenlessZoneZero, StringComparison.Ordinal))
+        {
+            return new SetLayoutModeResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.Validation,
+                ErrorCode = (int)ErrorCode.InvalidArgument,
+                Message = "仅绝区零支持运行中热切换触屏/PC 模式",
+            };
+        }
+
+        try
+        {
+            await session.SendCommandAsync(new HostCommand
+            {
+                Command = "set_layout_mode",
+                LayoutMode = request.Mode,
+            }, context.CancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "转发布局热切换失败: session={SessionId}", request.SessionId);
+            return new SetLayoutModeResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.HostFault,
+                ErrorCode = (int)ErrorCode.HostCrashedAfterRunning,
+                Message = "Host 不可达，布局热切换失败",
+            };
+        }
+
+        return new SetLayoutModeResponse
+        {
+            Applied = true,
+            Stage = (int)StageCode.Running,
+            ErrorCode = (int)ErrorCode.None,
+            Message = "布局切换已下发",
         };
     }
 

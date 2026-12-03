@@ -24,17 +24,25 @@ public sealed class ZzzGameController : IGameController
     private const int RetryDelayMs = 5_000;
 
     private readonly string _sessionId;
+    private readonly Func<uint, int, int> _setLayoutMode;
     /// <summary>持钩线程等待游戏退出时检查停止信号的间隔（毫秒）。</summary>
     private const uint HookPollMs = 500;
 
     private bool _disableTouchUi;
     private bool _released;
+    private uint _injectedPid;
     private Thread? _hookOwner;
     private ManualResetEventSlim? _stopOwner;
 
     public ZzzGameController(string sessionId)
+        : this(sessionId, ZZZTouchSetLayoutMode)
+    {
+    }
+
+    internal ZzzGameController(string sessionId, Func<uint, int, int> setLayoutMode)
     {
         _sessionId = sessionId;
+        _setLayoutMode = setLayoutMode;
     }
 
     public string SessionId => _sessionId;
@@ -81,7 +89,7 @@ public sealed class ZzzGameController : IGameController
         // 因此注入、等待游戏退出、释放都放在同一个专用线程上，和 ZZZTouchLauncher v2 的 Controller 一致。
         var injectResult = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var stop = new ManualResetEventSlim(false);
-        var owner = new Thread(() => HookOwnerLoop(targetPid, injectResult, stop))
+        var owner = new Thread(() => HookOwnerLoop(targetPid, injectResult, stop, pid => Volatile.Write(ref _injectedPid, pid)))
         {
             IsBackground = true,
             Name = "zzz-hook-owner",
@@ -109,7 +117,11 @@ public sealed class ZzzGameController : IGameController
     /// <summary>
     /// 持钩专用线程：注入 → 阻塞到游戏退出（或收到停止信号）→ 释放，三步都在本线程上完成。
     /// </summary>
-    private static void HookOwnerLoop(uint targetPid, TaskCompletionSource<int> injectResult, ManualResetEventSlim stop)
+    private static void HookOwnerLoop(
+        uint targetPid,
+        TaskCompletionSource<int> injectResult,
+        ManualResetEventSlim stop,
+        Action<uint> onInjectedPid)
     {
         var result = ZZZTouchInjectToProcess(targetPid, quiet: true, FirstWindowWaitMs);
         if (result == 1 && !stop.IsSet)
@@ -128,6 +140,7 @@ public sealed class ZzzGameController : IGameController
             return;
         }
 
+        onInjectedPid(targetPid);
         injectResult.TrySetResult(0);
 
         // 游戏退出（0）或无活动会话（2）时结束；超时（1）则检查是否收到停止信号。
@@ -146,7 +159,30 @@ public sealed class ZzzGameController : IGameController
         => Task.CompletedTask; // ZZZ 由 SessionHost 预创建并等待
 
     public Task SetParamAsync(string key, long value, CancellationToken cancellationToken)
-        => throw new NotSupportedException("绝区零不提供 FPS 热调");
+    {
+        if (key != GameParams.LayoutMode)
+        {
+            throw new NotSupportedException($"绝区零不支持的热调参数: {key}");
+        }
+
+        if (_disableTouchUi)
+        {
+            throw new NotSupportedException("当前会话未启用触屏运行时，无法热切换布局模式");
+        }
+
+        if (value is < 0 or > 2)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value), value, "布局模式必须为 0（PC）、1（触屏）或 2（切换）");
+        }
+
+        var rc = _setLayoutMode(Volatile.Read(ref _injectedPid), (int)value);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException($"ZZZ 布局热切换失败: {DescribeLayoutModeResult(rc)}");
+        }
+
+        return Task.CompletedTask;
+    }
 
     public void Dispose()
     {
@@ -207,6 +243,15 @@ public sealed class ZzzGameController : IGameController
         _ => $"未知错误({result})",
     };
 
+    private static string DescribeLayoutModeResult(int result) => result switch
+    {
+        0 => "成功",
+        1 => "未找到游戏主窗口",
+        2 => "无活动注入会话",
+        3 => "参数无效或触发失败",
+        _ => $"未知错误({result})",
+    };
+
     // ---- native exports: ZZZTouchCore.dll (__cdecl) ----
 
     [DllImport("ZZZTouchCore.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -218,4 +263,7 @@ public sealed class ZzzGameController : IGameController
 
     [DllImport("ZZZTouchCore.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern void ZZZTouchRelease();
+
+    [DllImport("ZZZTouchCore.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int ZZZTouchSetLayoutMode(uint pid, int mode);
 }

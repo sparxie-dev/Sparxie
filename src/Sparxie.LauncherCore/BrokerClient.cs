@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Grpc.Core;
 using Grpc.Net.Client;
+using Sparxie.Contracts.Models;
 using Sparxie.Contracts.Rpc;
 using Sparxie.Infrastructure.Rpc;
 
@@ -141,6 +142,20 @@ public class BrokerClient : IAsyncDisposable
             RequestId = Guid.NewGuid().ToString("N"),
             SessionId = sessionId,
             TargetFps = targetFps,
+        }, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<SetLayoutModeResponse> SetLayoutModeAsync(
+        string sessionId,
+        LayoutMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        var client = await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        return await client.SetLayoutModeAsync(new SetLayoutModeRequest
+        {
+            RequestId = Guid.NewGuid().ToString("N"),
+            SessionId = sessionId,
+            Mode = (int)mode,
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

@@ -174,6 +174,16 @@ public sealed class GameSession : IAsyncDisposable
         _controller.SetParamAsync(GameParams.TargetFps, targetFps, CancellationToken.None).GetAwaiter().GetResult();
     }
 
+    public void SetLayoutMode(int mode)
+    {
+        if (!_announcedRunning)
+        {
+            throw new InvalidOperationException("会话尚未进入 Running");
+        }
+
+        _controller.SetParamAsync(GameParams.LayoutMode, mode, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
     private bool TryValidate(out (StageCode Stage, ErrorCode Code, string Message) error)
     {
         var profile = _options.Profile;

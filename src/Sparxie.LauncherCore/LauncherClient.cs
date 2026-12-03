@@ -73,6 +73,15 @@ public sealed class LauncherClient : IAsyncDisposable
         return _broker.SetTargetFpsAsync(sessionId, targetFps, cancellationToken);
     }
 
+    internal Task<SetLayoutModeResponse> SetLayoutModeAsync(
+        string sessionId,
+        LayoutMode mode,
+        CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        return _broker.SetLayoutModeAsync(sessionId, mode, cancellationToken);
+    }
+
     private async Task EnsureControlStreamAsync(CancellationToken cancellationToken)
     {
         await _controlGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -260,6 +269,13 @@ public sealed class LauncherSession
         CancellationToken cancellationToken = default)
     {
         return _owner.SetTargetFpsAsync(SessionId, targetFps, cancellationToken);
+    }
+
+    public Task<SetLayoutModeResponse> SetLayoutModeAsync(
+        LayoutMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        return _owner.SetLayoutModeAsync(SessionId, mode, cancellationToken);
     }
 
     internal void Publish(SessionEvent ev)

@@ -78,6 +78,20 @@ message SetTargetFpsResponse {
   string message = 4;
 }
 
+// 热切换布局模式：0 = PC（键鼠），1 = 触屏，2 = 切换。
+message SetLayoutModeRequest {
+  string request_id = 1;
+  string session_id = 2;
+  int32 mode = 3;
+}
+
+message SetLayoutModeResponse {
+  bool applied = 1;
+  int32 stage = 2;
+  int32 error_code = 3;
+  string message = 4;
+}
+
 message StreamEventsRequest {
   int32 protocol_version = 1;
   string request_id = 2;
@@ -102,14 +116,16 @@ message HostEvent {
 }
 
 message HostCommand {
-  string command = 1;    // set_target_fps / shutdown
+  string command = 1;    // set_target_fps / set_layout_mode / shutdown
   int32 target_fps = 2;
+  int32 layout_mode = 3;
 }
 
 service SparxieBroker {
   rpc Ping(PingRequest) returns (PingResponse);
   rpc StartSession(StartSessionRequest) returns (StartSessionResponse);
   rpc SetTargetFps(SetTargetFpsRequest) returns (SetTargetFpsResponse);
+  rpc SetLayoutMode(SetLayoutModeRequest) returns (SetLayoutModeResponse);
   rpc StreamEvents(StreamEventsRequest) returns (stream SessionEvent);
 }
 

@@ -27,13 +27,13 @@ public class ZzzRuntimeManifestTests
     }
 
     [Fact]
-    public void 仓库固定Runtime清单与v100发布资产一致()
+    public void 仓库固定Runtime清单与v210发布资产一致()
     {
         var manifest = ZzzRuntimeManifest.Load(Path.Combine(RepoRoot(), "build", "zzz-runtime.json"));
 
-        Assert.Equal("v2.0.0", manifest.RuntimeVersion);
-        Assert.Equal("ZZZTouchRuntime-v2.0.0-win-x64.zip", manifest.ReleaseAsset);
-        Assert.Equal("b89f982538288b1b76fcc3319e6ef410d673da975244671abd7ae9964021a150", manifest.Sha256);
+        Assert.Equal("v2.1.0", manifest.RuntimeVersion);
+        Assert.Equal("ZZZTouchRuntime-v2.1.0-win-x64.zip", manifest.ReleaseAsset);
+        Assert.Equal("9bbf919af6b406f1434bc40d9ee2273fedad3c54262e5f65c116f617ac3e8e12", manifest.Sha256);
         Assert.Equal(["ZZZTouchCore.dll", "ZZZTouchRuntime.dll"], manifest.Files);
         Assert.Equal(["ZenlessZoneZero.exe", "ZenlessZoneZeroBeta.exe"], manifest.ExeWhiteList);
     }

@@ -582,7 +582,10 @@ public sealed partial class MainWindow : Window
     /// <summary>托盘图标始终显示（与关闭行为无关）：启动时创建，退出时才移除。</summary>
     private void ApplyCloseBehavior()
     {
-        _tray ??= new TrayIcon("Sparxie", ShowFromTray, ExitApplication);
+        _tray ??= new TrayIcon("Sparxie", ShowFromTray, ExitApplication, () =>
+            _viewModel.Home.CanToggleZzzLayoutMode
+                ? ($"绝区零：{_viewModel.Home.ZzzLayoutModeLabel}", () => _viewModel.Home.ToggleZzzLayoutModeCommand.Execute(null))
+                : null);
         _tray.Show();
     }
 

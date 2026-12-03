@@ -19,7 +19,7 @@ internal sealed class TrayIcon : IDisposable
 
     private const uint MF_STRING = 0, MF_SEPARATOR = 0x800;
     private const uint TPM_RIGHTBUTTON = 2, TPM_RETURNCMD = 0x100;
-    private const uint CmdShow = 1, CmdExit = 2;
+    private const uint CmdShow = 1, CmdExit = 2, CmdExtra = 3;
 
     private static readonly IntPtr HWND_MESSAGE = new(-3);
 
@@ -27,16 +27,18 @@ internal sealed class TrayIcon : IDisposable
     private readonly string _tip;
     private readonly Action _onShow;
     private readonly Action _onExit;
+    private readonly Func<(string Label, Action Action)?>? _getExtraAction;
     private IntPtr _hwnd;
     private IntPtr _icon;
     private bool _visible;
     private bool _disposed;
 
-    public TrayIcon(string tip, Action onShow, Action onExit)
+    public TrayIcon(string tip, Action onShow, Action onExit, Func<(string Label, Action Action)?>? getExtraAction = null)
     {
         _tip = tip;
         _onShow = onShow;
         _onExit = onExit;
+        _getExtraAction = getExtraAction;
         _wndProc = WindowProc;
     }
 
@@ -166,6 +168,12 @@ internal sealed class TrayIcon : IDisposable
 
         var menu = CreatePopupMenu();
         AppendMenu(menu, MF_STRING, CmdShow, "显示 Sparxie");
+        var extra = _getExtraAction?.Invoke();
+        if (extra is { } item)
+        {
+            AppendMenu(menu, MF_SEPARATOR, 0, null);
+            AppendMenu(menu, MF_STRING, CmdExtra, item.Label);
+        }
         AppendMenu(menu, MF_SEPARATOR, 0, null);
         AppendMenu(menu, MF_STRING, CmdExit, "退出");
         GetCursorPos(out var point);
@@ -175,6 +183,10 @@ internal sealed class TrayIcon : IDisposable
         if (command == CmdShow)
         {
             _onShow();
+        }
+        else if (command == CmdExtra && extra is { } extraAction)
+        {
+            extraAction.Action();
         }
         else if (command == CmdExit)
         {
