@@ -55,7 +55,7 @@ public sealed class GameSession : IAsyncDisposable
                 return;
             }
 
-            // 启动设置：分辨率 / 窗口模式写入游戏自己的注册表设置（尽力而为，失败不阻止启动）。
+            // 启动设置：原神 / 星铁的分辨率 / 窗口模式写入游戏自己的注册表设置（尽力而为，失败不阻止启动）；绝区零走命令行参数，不碰注册表。
             var launchNote = ApplyGameRegistrySettings();
 
             // 启动游戏进程前的 Runtime 准备（ZZZ：备份 PC 配置并写入触屏配置）
@@ -262,15 +262,17 @@ public sealed class GameSession : IAsyncDisposable
                 return null; // 插件游戏的注册表设置（manifest 的 registry 段）尚未实现，先不写
             }
 
-            RestoreGameRegistrySettings(includeLeftover: true); // 上次异常退出遗留的备份先恢复，免得把我们自己写的值当成“原值”备份
             var registry = new CurrentUserGameRegistry();
             var (result, backup) = GameRegistrySettings.ApplyWithBackup(
-                _options.Profile.ToGameType(), _options.Profile.ExecutablePath, _options.Profile.Launch.ToModel(), registry);
+                _options.Profile.ToGameType(),
+                _options.Profile.ExecutablePath,
+                _options.Profile.Launch.ToModel(),
+                registry,
+                BackupFile,
+                _options.SessionId);
             if (result.Applied && !backup.IsEmpty)
             {
                 _registryBackup = backup;
-                Directory.CreateDirectory(Path.GetDirectoryName(BackupFile)!);
-                File.WriteAllText(BackupFile, backup.ToJson());
             }
 
             return result.Note ?? (result.Applied ? $"已写入游戏设置（{result.WrittenKeys.Count} 处），退出后恢复" : null);
@@ -282,29 +284,21 @@ public sealed class GameSession : IAsyncDisposable
     }
 
     /// <summary>
-    /// 把本次会话的备份值写回注册表，可重复调用。<paramref name="includeLeftover"/> 为 true 时（只在确认游戏没在运行的启动前）
-    /// 才处理磁盘上上次遗留的备份；收尾路径不能碰它——被拒绝的第二个会话（游戏已在运行）收尾时，
-    /// 磁盘上那份属于正在运行的第一个会话，不能被它提前恢复掉。
+    /// 把本次会话的备份按三方比对写回注册表，可重复调用。
+    /// 磁盘备份若已被更新会话接管或已清理，则跳过不覆盖，避免旧会话延迟还原覆盖新会话写入。
     /// </summary>
-    private void RestoreGameRegistrySettings(bool includeLeftover = false)
+    private void RestoreGameRegistrySettings()
     {
         try
         {
             var backup = _registryBackup;
-            if (backup is null && includeLeftover && File.Exists(BackupFile))
+            if (backup is null)
             {
-                backup = GameRegistryBackup.FromJson(File.ReadAllText(BackupFile));
+                return;
             }
 
-            backup?.Restore(new CurrentUserGameRegistry());
-            if (backup is not null || includeLeftover)
-            {
-                _registryBackup = null;
-                if (File.Exists(BackupFile))
-                {
-                    File.Delete(BackupFile);
-                }
-            }
+            GameRegistrySettings.Restore(backup, BackupFile, new CurrentUserGameRegistry());
+            _registryBackup = null;
         }
         catch (Exception)
         {
@@ -321,13 +315,19 @@ public sealed class GameSession : IAsyncDisposable
             return await SteamLaunch.StartAsync(
                 SteamLaunch.ZenlessZoneZeroAppId,
                 _options.Profile.ExecutablePath,
-                LaunchArguments.Build(_options.Profile.Launch.ToModel()),
+                BuildLaunchArguments(),
                 TimeSpan.FromMinutes(5),
                 cancellationToken).ConfigureAwait(false);
         }
 
         return StartGameProcess();
     }
+
+    /// <summary>内置游戏带上各自的分辨率参数（绝区零走 Unity 命令行），插件游戏只带无边框与附加参数。</summary>
+    private string BuildLaunchArguments() =>
+        LaunchArguments.Build(
+            _options.Profile.Launch.ToModel(),
+            GameIds.TryGetBuiltIn(_options.Profile.Game, out var builtIn) ? builtIn : null);
 
     private Process StartGameProcess()
     {
@@ -336,8 +336,8 @@ public sealed class GameSession : IAsyncDisposable
             FileName = _options.Profile.ExecutablePath,
             UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(_options.Profile.ExecutablePath) ?? string.Empty,
-            // 自动注入的无边框参数 + 用户附加参数（Hoyo 由 native bootstrap 创建进程，参数经 C ABI 传入）。
-            Arguments = LaunchArguments.Build(_options.Profile.Launch.ToModel()),
+            // 自动注入的无边框参数 + 绝区零的分辨率参数 + 用户附加参数（Hoyo 由 native bootstrap 创建进程，参数经 C ABI 传入）。
+            Arguments = BuildLaunchArguments(),
         };
 
         var process = Process.Start(psi)

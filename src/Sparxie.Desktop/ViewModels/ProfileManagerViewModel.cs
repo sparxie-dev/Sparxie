@@ -503,8 +503,8 @@ public sealed class ProfileEditorViewModel : ObservableObject
     private bool _borderless;
     private bool _customResolution;
     private int _resolutionIndex;
-    private double _customWidth = 1920;
-    private double _customHeight = 1080;
+    private double _customWidth = GameRegistrySettings.DefaultWidth;
+    private double _customHeight = GameRegistrySettings.DefaultHeight;
     private string _extraArguments = string.Empty;
 
     /// <summary>仅用于 <see cref="New"/> 生成的待创建编辑项：转 mutation 时带上 ID。</summary>
@@ -617,6 +617,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
             OnPropertyChanged(nameof(PathHint));
             OnPropertyChanged(nameof(HasPathHint));
             OnPropertyChanged(nameof(IsGenshin));
+            OnPropertyChanged(nameof(CommandLinePreview));
             RebuildPluginFields(null); // 换了游戏：旧游戏的设置不适用，按新游戏的 schema 重建（默认值）
         }
     }
@@ -648,7 +649,8 @@ public sealed class ProfileEditorViewModel : ObservableObject
     public bool GenshinTouchUiScaleOverrideEnabled { get => _genshinTouchUiScaleOverrideEnabled; set => SetProperty(ref _genshinTouchUiScaleOverrideEnabled, value); }
     public double GenshinTouchUiScalePercent { get => _genshinTouchUiScalePercent; set => SetProperty(ref _genshinTouchUiScalePercent, value); }
     // ---- 启动设置（对齐 Starward 的“分辨率”区）：
-    // 全屏 / 自定义分辨率 / 分辨率下拉 / 宽 × 高，启动前写入游戏注册表；“使用无边框窗口”自动加 -popupwindow；另有附加参数。
+    // 全屏 / 自定义分辨率 / 分辨率下拉 / 宽 × 高：原神 / 星铁在启动前写入游戏注册表，绝区零改用 Unity 命令行参数；
+    // “使用无边框窗口”自动加 -popupwindow；另有附加参数。
     // 与 Starward 不同的一点：多一个总开关，关闭时完全不碰游戏自己的分辨率与全屏设置。
 
     private static readonly (int Width, int Height)[] CommonResolutions =
@@ -711,6 +713,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
                 OnPropertyChanged(nameof(ResolutionControlsEnabled));
                 OnPropertyChanged(nameof(PresetEnabled));
                 OnPropertyChanged(nameof(CustomEnabled));
+                OnPropertyChanged(nameof(CommandLinePreview));
             }
         }
     }
@@ -721,7 +724,13 @@ public sealed class ProfileEditorViewModel : ObservableObject
     public bool Fullscreen
     {
         get => _fullscreen;
-        set => SetProperty(ref _fullscreen, value);
+        set
+        {
+            if (SetProperty(ref _fullscreen, value))
+            {
+                OnPropertyChanged(nameof(CommandLinePreview));
+            }
+        }
     }
 
     /// <summary>使用无边框窗口：自动注入 -popupwindow，与总开关、是否全屏都无关。</summary>
@@ -746,6 +755,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(PresetEnabled));
                 OnPropertyChanged(nameof(CustomEnabled));
+                OnPropertyChanged(nameof(CommandLinePreview));
             }
         }
     }
@@ -756,16 +766,36 @@ public sealed class ProfileEditorViewModel : ObservableObject
         set
         {
             // ComboBox 重建时会回写 -1，忽略。
-            if (value >= 0 && value < ResolutionOptions.Length)
+            if (value >= 0 && value < ResolutionOptions.Length && SetProperty(ref _resolutionIndex, value))
             {
-                SetProperty(ref _resolutionIndex, value);
+                OnPropertyChanged(nameof(CommandLinePreview));
             }
         }
     }
 
-    public double CustomWidth { get => _customWidth; set => SetProperty(ref _customWidth, value); }
+    public double CustomWidth
+    {
+        get => _customWidth;
+        set
+        {
+            if (SetProperty(ref _customWidth, value))
+            {
+                OnPropertyChanged(nameof(CommandLinePreview));
+            }
+        }
+    }
 
-    public double CustomHeight { get => _customHeight; set => SetProperty(ref _customHeight, value); }
+    public double CustomHeight
+    {
+        get => _customHeight;
+        set
+        {
+            if (SetProperty(ref _customHeight, value))
+            {
+                OnPropertyChanged(nameof(CommandLinePreview));
+            }
+        }
+    }
 
 
     public bool PresetEnabled => _overrideResolution && !_customResolution;
@@ -784,19 +814,12 @@ public sealed class ProfileEditorViewModel : ObservableObject
         }
     }
 
-    /// <summary>最终传给游戏的命令行参数（自动注入的无边框 + 附加参数），便于排错。</summary>
-    public string CommandLinePreview
-    {
-        get
-        {
-            var text = LaunchArguments.Build(_borderless, _extraArguments);
-            return text;
-        }
-    }
+    /// <summary>最终传给游戏的命令行参数（自动注入的无边框 + 绝区零的分辨率参数 + 附加参数），便于排错。</summary>
+    public string CommandLinePreview => LaunchArguments.Build(BuildLaunch(), Game.BuiltIn);
 
     private LaunchSettings BuildLaunch()
     {
-        // 总开关开启才带分辨率 / 全屏：启动前备份并写入游戏注册表，游戏退出后恢复备份值；关闭时 null = 不修改。
+        // 总开关开启才带分辨率 / 全屏（原神 / 星铁启动前备份并写入游戏注册表、退出后恢复；绝区零转成 Unity 命令行参数）；关闭时 null = 不修改。
         int? width = null, height = null;
         bool? fullscreen = null;
         if (_overrideResolution)
@@ -843,7 +866,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
         else
         {
             _customResolution = false;
-            _resolutionIndex = Math.Max(0, Array.FindIndex(ResolutionList, item => item.Width == 1920 && item.Height == 1080));
+            _resolutionIndex = Math.Max(0, Array.FindIndex(ResolutionList, item => item.Width == GameRegistrySettings.DefaultWidth && item.Height == GameRegistrySettings.DefaultHeight));
         }
     }
 

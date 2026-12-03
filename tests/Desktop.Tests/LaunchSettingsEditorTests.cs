@@ -215,4 +215,26 @@ public sealed class LaunchSettingsEditorTests : IDisposable
         var launch = new AppConfigStore(ConfigPath).Load().Config.Profiles.Single(p => p.BuiltInGame == GameType.ZenlessZoneZero).Launch!;
         Assert.True(launch.Borderless);
     }
+
+    [Fact]
+    public void 命令行预览只有绝区零带Unity分辨率参数()
+    {
+        var zzz = CreateManager(GameType.ZenlessZoneZero).SelectedProfile!;
+        zzz.OverrideResolution = true;
+        zzz.Fullscreen = false;
+        zzz.CustomResolution = true;
+        zzz.CustomWidth = 2000;
+        zzz.CustomHeight = 1200;
+
+        Assert.Equal("-screen-width 2000 -screen-height 1200 -screen-fullscreen 0", zzz.CommandLinePreview);
+
+        var genshin = CreateManager().SelectedProfile!;
+        genshin.OverrideResolution = true;
+        genshin.Fullscreen = false;
+        genshin.CustomResolution = true;
+        genshin.CustomWidth = 2000;
+        genshin.CustomHeight = 1200;
+
+        Assert.Equal(string.Empty, genshin.CommandLinePreview);
+    }
 }

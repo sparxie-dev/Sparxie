@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using Sparxie.Contracts.Models;
+using Sparxie.Infrastructure.Configuration;
 
 namespace Sparxie.Infrastructure.Processes;
 
@@ -22,6 +25,8 @@ public interface IGameRegistry
     void SetDword(string subKey, string name, int value);
 
     void SetBytes(string subKey, string name, byte[] value);
+
+    void SetString(string subKey, string name, string value);
 
     /// <summary>删除一个值；键或值不存在时什么都不做。</summary>
     void DeleteValue(string subKey, string name);
@@ -81,6 +86,12 @@ public sealed class CurrentUserGameRegistry : IGameRegistry
         key.SetValue(name, value, RegistryValueKind.Binary);
     }
 
+    public void SetString(string subKey, string name, string value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(Full(subKey));
+        key.SetValue(name, value, RegistryValueKind.String);
+    }
+
     public void DeleteValue(string subKey, string name)
     {
         using var key = Registry.CurrentUser.OpenSubKey(Full(subKey), writable: true);
@@ -97,35 +108,167 @@ public sealed record GameRegistryResult(IReadOnlyList<string> WrittenKeys, strin
 /// <summary>
 /// 启动前把分辨率 / 全屏写入游戏自己的注册表设置（做法参考 Starward 的 GameSettingService）。
 /// 只写已存在的游戏键（游戏从未运行过时没有这个键，跳过并说明，不凭空创建）。
-/// 星铁 / 绝区零国服与国际服的 EXE 同名，无法按 EXE 区分，存在几个键就都写。
+/// 星铁国服与国际服的 EXE 同名，无法按 EXE 区分，存在几个键就都写。
+/// 绝区零不写注册表：分辨率 / 全屏改走 Unity 命令行参数，见 <see cref="LaunchArguments"/>。
 /// </summary>
 public static class GameRegistrySettings
 {
-    /// <summary>启动设置里没存过分辨率 / 全屏时用的默认值（1920×1080 全屏）。</summary>
-    public const int DefaultWidth = 1920;
-    public const int DefaultHeight = 1080;
+    /// <summary>启动设置里没存过分辨率 / 全屏时用的默认值（3840×2160 全屏，即 4K）。</summary>
+    public const int DefaultWidth = 3840;
+    public const int DefaultHeight = 2160;
+
+    /// <summary>这款游戏的分辨率 / 全屏是否通过注册表写入（绝区零走命令行参数，不碰注册表）。</summary>
+    public static bool UsesRegistry(GameType game) => game != GameType.ZenlessZoneZero;
+
+    private static readonly object BackupGate = new();
+    private static long _generationCounter;
 
     /// <summary>
-    /// 启动前的完整流程：先把这份 EXE 对应的游戏键里我们会改的值备份下来，再写入我们存的分辨率 / 全屏。
-    /// 返回的备份在游戏进程退出后交给 <see cref="Restore"/> 恢复，键鼠启动（官方启动器等）看到的还是原来的值。
-    /// 没存过的字段用默认值（1920×1080、全屏）。
+    /// 启动前的完整流程：先备份我们要改的注册表值（before），再写入覆盖值并采集写入后的快照（after）。
+    /// 返回的备份在游戏进程退出后交给 <see cref="Restore(GameRegistryBackup, IGameRegistry)"/> 按三方比对恢复。
+    /// 没存过的字段用默认值（3840×2160、全屏）。
     /// </summary>
     public static (GameRegistryResult Result, GameRegistryBackup Backup) ApplyWithBackup(
         GameType game, string executablePath, LaunchSettings? launch, IGameRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
-        if (launch is null || (launch.Width is null && launch.Height is null && launch.Fullscreen is null))
+        if (!UsesRegistry(game) || launch is null || (launch.Width is null && launch.Height is null && launch.Fullscreen is null))
         {
-            return (new GameRegistryResult([], null), new GameRegistryBackup()); // 开关没开：不碰游戏自己的设置
+            return (new GameRegistryResult([], null), new GameRegistryBackup()); // 开关没开 / 这款游戏不走注册表：不碰游戏自己的设置
         }
 
-        var effective = new LaunchSettings
+        var effective = EffectiveLaunch(launch);
+        var backup = CaptureBefore(game, executablePath, registry);
+        var result = Apply(game, executablePath, effective, registry);
+        if (result.Applied && !backup.IsEmpty)
         {
-            Width = launch?.Width ?? DefaultWidth,
-            Height = launch?.Height ?? DefaultHeight,
-            Fullscreen = launch?.Fullscreen ?? true,
-        };
+            backup.CaptureAfter(registry);
+        }
 
+        return (result, backup);
+    }
+
+    /// <summary>
+    /// 带两阶段原子落盘与遗留协调的启动前流程：先处理磁盘上上次遗留的备份，写入前落盘 <c>before</c>，
+    /// 写入完成后追加 <c>after</c>；中途异常退出时磁盘保留不含 <c>after</c> 的备份，供下次整块回滚。
+    /// </summary>
+    public static (GameRegistryResult Result, GameRegistryBackup Backup) ApplyWithBackup(
+        GameType game, string executablePath, LaunchSettings? launch, IGameRegistry registry, string backupFilePath, string? sessionId = null)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupFilePath);
+
+        lock (BackupGate)
+        {
+            // 先协调上次异常退出遗留的备份，即使本次关闭了覆盖开关也要先恢复并清理。
+            ReconcileLeftoverCore(backupFilePath, registry);
+
+            if (!UsesRegistry(game) || launch is null || (launch.Width is null && launch.Height is null && launch.Fullscreen is null))
+            {
+                return (new GameRegistryResult([], null), new GameRegistryBackup());
+            }
+
+            var effective = EffectiveLaunch(launch);
+            var backup = CaptureBefore(game, executablePath, registry);
+            backup.SessionId = string.IsNullOrWhiteSpace(sessionId) ? Guid.NewGuid().ToString("N") : sessionId;
+            backup.Generation = Interlocked.Increment(ref _generationCounter);
+
+            if (backup.IsEmpty)
+            {
+                return (Apply(game, executablePath, effective, registry), backup);
+            }
+
+            WriteBackupFile(backupFilePath, backup);
+
+            var result = Apply(game, executablePath, effective, registry);
+            if (!result.Applied)
+            {
+                TryDeleteFile(backupFilePath);
+                return (result, new GameRegistryBackup());
+            }
+
+            backup.CaptureAfter(registry);
+            WriteBackupFile(backupFilePath, backup);
+            return (result, backup);
+        }
+    }
+
+    /// <summary>按三方比对把备份里的值写回（原来没有的值仅在未改动时删掉；无 after 快照时整块回滚 before）。</summary>
+    public static void Restore(GameRegistryBackup backup, IGameRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(backup);
+        ArgumentNullException.ThrowIfNull(registry);
+        backup.Restore(registry);
+    }
+
+    /// <summary>
+    /// 带代际保护的会话恢复：仅当磁盘备份仍属于本次会话时执行三方比对恢复并删除备份文件，
+    /// 避免旧会话延迟还原覆盖新会话的写入。
+    /// </summary>
+    public static bool Restore(GameRegistryBackup? backup, string backupFilePath, IGameRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupFilePath);
+
+        if (backup is null || backup.IsEmpty)
+        {
+            return false;
+        }
+
+        lock (BackupGate)
+        {
+            if (!File.Exists(backupFilePath))
+            {
+                return false;
+            }
+
+            var onDisk = GameRegistryBackup.FromJson(File.ReadAllText(backupFilePath));
+            if (onDisk is not null && !IsSameSession(backup, onDisk))
+            {
+                return false;
+            }
+
+            backup.Restore(registry);
+            File.Delete(backupFilePath);
+            return true;
+        }
+    }
+
+    /// <summary>协调并清理上次异常退出遗留的磁盘备份（有 after 按三方比对，无 after 整块回滚 before）。</summary>
+    public static bool ReconcileLeftover(string backupFilePath, IGameRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupFilePath);
+
+        lock (BackupGate)
+        {
+            return ReconcileLeftoverCore(backupFilePath, registry);
+        }
+    }
+
+    private static bool ReconcileLeftoverCore(string backupFilePath, IGameRegistry registry)
+    {
+        if (!File.Exists(backupFilePath))
+        {
+            return false;
+        }
+
+        var backup = GameRegistryBackup.FromJson(File.ReadAllText(backupFilePath));
+        backup?.Restore(registry);
+        File.Delete(backupFilePath);
+        return backup is not null;
+    }
+
+    /// <summary>只要开了任意一项覆盖，没存过的字段就用默认值（3840×2160、全屏）补齐。</summary>
+    internal static LaunchSettings EffectiveLaunch(LaunchSettings launch) => new()
+    {
+        Width = launch.Width ?? DefaultWidth,
+        Height = launch.Height ?? DefaultHeight,
+        Fullscreen = launch.Fullscreen ?? true,
+    };
+
+    private static GameRegistryBackup CaptureBefore(GameType game, string executablePath, IGameRegistry registry)
+    {
         var backup = new GameRegistryBackup();
         foreach (var key in CandidateKeys(game, executablePath, registry))
         {
@@ -135,16 +278,39 @@ public static class GameRegistrySettings
             }
         }
 
-        var result = Apply(game, executablePath, effective, registry);
-        return (result, backup);
+        return backup;
     }
 
-    /// <summary>把备份里的值原样写回（原来没有的值删掉）。</summary>
-    public static void Restore(GameRegistryBackup backup, IGameRegistry registry)
+    private static void WriteBackupFile(string backupFilePath, GameRegistryBackup backup)
     {
-        ArgumentNullException.ThrowIfNull(backup);
-        ArgumentNullException.ThrowIfNull(registry);
-        backup.Restore(registry);
+        Directory.CreateDirectory(Path.GetDirectoryName(backupFilePath)!);
+        AtomicFile.WriteAllTextAtomic(backupFilePath, backup.ToJson());
+    }
+
+    private static bool IsSameSession(GameRegistryBackup expected, GameRegistryBackup onDisk)
+    {
+        if (!string.IsNullOrEmpty(expected.SessionId) && !string.IsNullOrEmpty(onDisk.SessionId)
+            && !string.Equals(expected.SessionId, onDisk.SessionId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return expected.Generation <= 0 || onDisk.Generation <= 0 || onDisk.Generation == expected.Generation;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // 清理失败不影响主流程
+        }
     }
 
     /// <summary>某款游戏里我们会改写的值名。</summary>
@@ -152,7 +318,7 @@ public static class GameRegistrySettings
     {
         GameType.Genshin => [ResolutionWidth, ResolutionHeight, IsFullscreen],
         GameType.StarRail => [ResolutionWidth, ResolutionHeight, FullscreenMode, StarRailResolution],
-        _ => [ResolutionWidth, ResolutionHeight, FullscreenMode],
+        _ => [],
     };
 
     public const string FullscreenMode = "Screenmanager Fullscreen mode_h3630240806"; // 1 全屏，3 窗口
@@ -165,34 +331,37 @@ public static class GameRegistrySettings
     private const string GenshinGlobal = @"Software\miHoYo\Genshin Impact";
     private const string StarRailCn = @"Software\miHoYo\崩坏：星穹铁道";
     private const string StarRailGlobal = @"Software\Cognosphere\Star Rail";
-    private const string ZzzCn = @"Software\miHoYo\绝区零";
-    private const string ZzzGlobal = @"Software\miHoYo\ZenlessZoneZero";
 
     /// <summary>
-    /// 这份 EXE 对应的游戏注册表键。原神靠 EXE 名区分国服 / 国际服；星铁、绝区零 EXE 同名，
+    /// 这份 EXE 对应的游戏注册表键。原神靠 EXE 名区分国服 / 国际服；星铁 EXE 同名，
     /// 先像 Starward 那样现场读取米哈游启动器登记的游戏安装路径来认服务器，认不出（没有登记，如手动解压的安装）时两个键都候选。
+    /// 绝区零不走注册表，没有候选键。
     /// </summary>
     public static IReadOnlyList<string> CandidateKeys(GameType game, string executablePath, IGameRegistry? registry = null)
     {
-        var exe = Path.GetFileName(executablePath);
+        if (!UsesRegistry(game))
+        {
+            return [];
+        }
+
         if (game == GameType.Genshin)
         {
+            var exe = Path.GetFileName(executablePath);
             return [string.Equals(exe, "GenshinImpact.exe", StringComparison.OrdinalIgnoreCase) ? GenshinGlobal : GenshinCn];
         }
 
-        var (cn, global) = game == GameType.StarRail ? (StarRailCn, StarRailGlobal) : (ZzzCn, ZzzGlobal);
         return InstalledServerLocator.Resolve(game, executablePath, registry) switch
         {
-            GameServer.Cn => [cn],
-            GameServer.Global => [global],
-            _ => [cn, global],
+            GameServer.Cn => [StarRailCn],
+            GameServer.Global => [StarRailGlobal],
+            _ => [StarRailCn, StarRailGlobal],
         };
     }
 
     public static GameRegistryResult Apply(GameType game, string executablePath, LaunchSettings? launch, IGameRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
-        if (launch is null || (launch.Width is null && launch.Height is null && launch.Fullscreen is null))
+        if (!UsesRegistry(game) || launch is null || (launch.Width is null && launch.Height is null && launch.Fullscreen is null))
         {
             return new GameRegistryResult([], null);
         }
@@ -359,14 +528,35 @@ public static class InstalledServerLocator
 }
 
 /// <summary>
-/// 游戏注册表值的备份：启动前记下我们要改的值，游戏退出后原样写回。
-/// 可序列化成 JSON 落盘，进程被强杀、断电后下次启动先恢复上次遗留的备份。
+/// 游戏注册表值的双快照备份：启动前记下原值（<see cref="Entries"/> / before），写入覆盖值后记下写入值（<see cref="AfterEntries"/> / after）。
+/// 游戏退出后按 <c>before / after / live</c> 三方比对逐项恢复，保留运行期间用户的手动修改；
+/// 若写入中断未记录 <see cref="AfterEntries"/>，恢复时整块回滚 <see cref="Entries"/>。
 /// </summary>
 public sealed class GameRegistryBackup
 {
     public sealed record Entry(string Key, string Name, string Kind, string? Value);
 
+    private sealed class SlotComparer : IEqualityComparer<(string Key, string Name)>
+    {
+        public static readonly SlotComparer Instance = new();
+
+        public bool Equals((string Key, string Name) x, (string Key, string Name) y) =>
+            string.Equals(x.Key, y.Key, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Key, string Name) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Key),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Name));
+    }
+
     public List<Entry> Entries { get; set; } = [];
+
+    public List<Entry>? AfterEntries { get; set; }
+
+    public string? SessionId { get; set; }
+
+    public long Generation { get; set; }
 
     public bool IsEmpty => Entries.Count == 0;
 
@@ -374,49 +564,191 @@ public sealed class GameRegistryBackup
     {
         foreach (var name in names)
         {
-            if (registry.GetDword(key, name) is { } dword)
-            {
-                Entries.Add(new Entry(key, name, "dword", dword.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            }
-            else if (registry.GetBytes(key, name) is { } bytes)
-            {
-                Entries.Add(new Entry(key, name, "bytes", Convert.ToBase64String(bytes)));
-            }
-            else
-            {
-                Entries.Add(new Entry(key, name, "absent", null)); // 原来没有：恢复时删除
-            }
+            Entries.Add(ReadEntry(registry, key, name));
         }
+    }
+
+    public void CaptureAfter(IGameRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        AfterEntries = Entries
+            .Select(e => (e.Key, e.Name))
+            .Distinct(SlotComparer.Instance)
+            .Select(slot => ReadEntry(registry, slot.Key, slot.Name))
+            .ToList();
     }
 
     public void Restore(IGameRegistry registry)
     {
-        foreach (var entry in Entries)
+        ArgumentNullException.ThrowIfNull(registry);
+
+        // 未记录 after 快照（写入中途崩溃或旧版备份）：整块回滚 before。
+        if (AfterEntries is null)
         {
-            switch (entry.Kind)
+            foreach (var entry in Entries)
             {
-                case "dword" when int.TryParse(entry.Value, out var dword):
-                    registry.SetDword(entry.Key, entry.Name, dword);
-                    break;
-                case "bytes" when entry.Value is not null:
-                    registry.SetBytes(entry.Key, entry.Name, Convert.FromBase64String(entry.Value));
-                    break;
-                case "absent":
-                    registry.DeleteValue(entry.Key, entry.Name);
-                    break;
+                ApplyEntry(registry, entry);
+            }
+
+            return;
+        }
+
+        var beforeMap = Index(Entries);
+        var afterMap = Index(AfterEntries);
+
+        foreach (var slot in afterMap.Keys.Union(beforeMap.Keys, SlotComparer.Instance))
+        {
+            var before = beforeMap.GetValueOrDefault(slot) ?? new Entry(slot.Key, slot.Name, "absent", null);
+            var after = afterMap.GetValueOrDefault(slot) ?? new Entry(slot.Key, slot.Name, "absent", null);
+            RestoreOne(registry, before, after);
+        }
+    }
+
+    private static Dictionary<(string Key, string Name), Entry> Index(List<Entry> entries)
+    {
+        var map = new Dictionary<(string Key, string Name), Entry>(entries.Count, SlotComparer.Instance);
+        foreach (var entry in entries)
+        {
+            map[(entry.Key, entry.Name)] = entry;
+        }
+
+        return map;
+    }
+
+    private static void RestoreOne(IGameRegistry registry, Entry before, Entry after)
+    {
+        if (EntriesEqual(before, after))
+        {
+            return;
+        }
+
+        var live = ReadEntry(registry, after.Key, after.Name);
+
+        if (before.Kind == "absent")
+        {
+            if (EntriesEqual(live, after))
+            {
+                registry.DeleteValue(after.Key, after.Name);
+            }
+
+            return;
+        }
+
+        if (after.Kind == "absent")
+        {
+            if (live.Kind == "absent")
+            {
+                ApplyEntry(registry, before);
+            }
+
+            return;
+        }
+
+        if (EntriesEqual(live, after))
+        {
+            ApplyEntry(registry, before);
+            return;
+        }
+
+        // 游戏运行期间改写过的 JSON 打包值（二进制或字符串）：逐字段/逐项执行三方比对。
+        if (live.Kind is "bytes" or "string"
+            && TryExtractText(before, out var beforeText, out _)
+            && TryExtractText(after, out var afterText, out _)
+            && TryExtractText(live, out var liveText, out var liveHasNullTerminator)
+            && JsonThreeWayReconciler.TryReconcileText(beforeText, afterText, liveText, out var reconciledText, out var changed)
+            && changed)
+        {
+            if (live.Kind == "string")
+            {
+                registry.SetString(live.Key, live.Name, reconciledText);
+            }
+            else
+            {
+                registry.SetBytes(live.Key, live.Name, Encoding.UTF8.GetBytes(liveHasNullTerminator ? reconciledText + "\0" : reconciledText));
             }
         }
     }
 
-    public string ToJson() => System.Text.Json.JsonSerializer.Serialize(this);
+    private static Entry ReadEntry(IGameRegistry registry, string key, string name)
+    {
+        if (registry.GetDword(key, name) is { } dword)
+        {
+            return new Entry(key, name, "dword", dword.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (registry.GetBytes(key, name) is { } bytes)
+        {
+            return new Entry(key, name, "bytes", Convert.ToBase64String(bytes));
+        }
+
+        if (registry.GetString(key, name) is { } text)
+        {
+            return new Entry(key, name, "string", text);
+        }
+
+        return new Entry(key, name, "absent", null);
+    }
+
+    private static void ApplyEntry(IGameRegistry registry, Entry entry)
+    {
+        switch (entry.Kind)
+        {
+            case "dword" when int.TryParse(entry.Value, CultureInfo.InvariantCulture, out var dword):
+                registry.SetDword(entry.Key, entry.Name, dword);
+                break;
+            case "bytes" when entry.Value is not null:
+                registry.SetBytes(entry.Key, entry.Name, Convert.FromBase64String(entry.Value));
+                break;
+            case "string" when entry.Value is not null:
+                registry.SetString(entry.Key, entry.Name, entry.Value);
+                break;
+            case "absent":
+                registry.DeleteValue(entry.Key, entry.Name);
+                break;
+        }
+    }
+
+    private static bool EntriesEqual(Entry left, Entry right) =>
+        string.Equals(left.Kind, right.Kind, StringComparison.Ordinal)
+        && string.Equals(left.Value, right.Value, StringComparison.Ordinal);
+
+    private static bool TryExtractText(Entry entry, out string text, out bool hasNullTerminator)
+    {
+        hasNullTerminator = false;
+        if (entry.Kind == "string" && entry.Value is not null)
+        {
+            text = entry.Value.TrimEnd('\0');
+            return true;
+        }
+
+        if (entry.Kind == "bytes" && entry.Value is not null)
+        {
+            try
+            {
+                var bytes = Convert.FromBase64String(entry.Value);
+                hasNullTerminator = bytes.Length > 0 && bytes[^1] == 0;
+                text = Encoding.UTF8.GetString(bytes).TrimEnd('\0');
+                return true;
+            }
+            catch (FormatException)
+            {
+                // 非法 Base64
+            }
+        }
+
+        text = string.Empty;
+        return false;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this);
 
     public static GameRegistryBackup? FromJson(string json)
     {
         try
         {
-            return System.Text.Json.JsonSerializer.Deserialize<GameRegistryBackup>(json);
+            return JsonSerializer.Deserialize<GameRegistryBackup>(json);
         }
-        catch (System.Text.Json.JsonException)
+        catch (JsonException)
         {
             return null;
         }

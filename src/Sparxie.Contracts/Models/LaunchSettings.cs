@@ -2,7 +2,8 @@ namespace Sparxie.Contracts.Models;
 
 /// <summary>
 /// 启动设置（对齐 Starward 的“分辨率”区）：
-/// 分辨率与全屏 / 窗口在启动前写入游戏自己的注册表设置；“无边框窗口”是命令行参数 -popupwindow（自动注入），
+/// 原神 / 星铁的分辨率与全屏 / 窗口在启动前写入游戏自己的注册表设置，绝区零改用 Unity 命令行参数（-screen-width 等，不碰注册表）；
+/// “无边框窗口”是命令行参数 -popupwindow（自动注入），
 /// 另可附加自定义命令行参数。Width / Height / Fullscreen 为 null 表示“不修改游戏自己的设置”。
 /// </summary>
 public sealed class LaunchSettings

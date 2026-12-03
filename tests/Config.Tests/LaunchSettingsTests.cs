@@ -39,6 +39,56 @@ public class LaunchArgumentsTests
         Assert.Equal("-popupwindow", LaunchArguments.Build(new LaunchSettings { Borderless = true, Fullscreen = false }));
         Assert.Equal(string.Empty, LaunchArguments.Build(new LaunchSettings { Fullscreen = true }));
     }
+
+    [Theory]
+    [InlineData(GameType.Genshin)]
+    [InlineData(GameType.StarRail)]
+    public void 原神与星铁的分辨率走注册表不进命令行(GameType game)
+    {
+        var launch = new LaunchSettings { Width = 1280, Height = 720, Fullscreen = false, Borderless = true, ExtraArguments = "-x" };
+
+        Assert.Equal("-popupwindow -x", LaunchArguments.Build(launch, game));
+    }
+
+    [Fact]
+    public void 绝区零把分辨率与全屏转成Unity命令行参数()
+    {
+        var launch = new LaunchSettings { Width = 2560, Height = 1440, Fullscreen = true };
+
+        Assert.Equal(
+            "-screen-width 2560 -screen-height 1440 -screen-fullscreen 1",
+            LaunchArguments.Build(launch, GameType.ZenlessZoneZero));
+        Assert.Equal(
+            "-popupwindow -screen-width 1280 -screen-height 720 -screen-fullscreen 0 -foo 1",
+            LaunchArguments.Build(
+                new LaunchSettings { Width = 1280, Height = 720, Fullscreen = false, Borderless = true, ExtraArguments = "-foo 1" },
+                GameType.ZenlessZoneZero));
+    }
+
+    [Fact]
+    public void 绝区零只存了全屏时宽高用默认值补齐()
+    {
+        Assert.Equal(
+            "-screen-width 3840 -screen-height 2160 -screen-fullscreen 0",
+            LaunchArguments.Build(new LaunchSettings { Fullscreen = false }, GameType.ZenlessZoneZero));
+    }
+
+    [Fact]
+    public void 绝区零没开覆盖时不带分辨率参数()
+    {
+        Assert.Equal("-popupwindow", LaunchArguments.Build(new LaunchSettings { Borderless = true }, GameType.ZenlessZoneZero));
+        Assert.Equal(string.Empty, LaunchArguments.Build(null, GameType.ZenlessZoneZero));
+    }
+
+    [Fact]
+    public void 绝区零用户附加参数里已写的分辨率参数不重复注入()
+    {
+        var launch = new LaunchSettings { Width = 1280, Height = 720, Fullscreen = true, ExtraArguments = "-Screen-Width 800" };
+
+        Assert.Equal(
+            "-screen-height 720 -screen-fullscreen 1 -Screen-Width 800",
+            LaunchArguments.Build(launch, GameType.ZenlessZoneZero));
+    }
 }
 
 public class LaunchSettingsRulesTests
@@ -196,19 +246,21 @@ public class GameRegistrySettingsTests
     }
 
     [Fact]
-    public void 绝区零全屏写1窗口写3且只写分辨率三项()
+    public void 绝区零不写注册表分辨率改走命令行参数()
     {
-        var registry = new FakeRegistry(ZzzCn);
-        GameRegistrySettings.Apply(GameType.ZenlessZoneZero, @"D:\Z\ZenlessZoneZero.exe",
-            new LaunchSettings { Width = 2560, Height = 1440, Fullscreen = true }, registry);
+        var registry = new FakeRegistry(ZzzCn, ZzzGlobal);
+        var launch = new LaunchSettings { Width = 2560, Height = 1440, Fullscreen = true };
 
-        Assert.Equal(1, registry.GetDword(ZzzCn, GameRegistrySettings.FullscreenMode));
-        Assert.Equal(2560, registry.GetDword(ZzzCn, GameRegistrySettings.ResolutionWidth));
-        Assert.Equal(3, registry.Keys[ZzzCn].Count);
+        var result = GameRegistrySettings.Apply(GameType.ZenlessZoneZero, @"D:\Z\ZenlessZoneZero.exe", launch, registry);
+        var (withBackup, backup) = GameRegistrySettings.ApplyWithBackup(GameType.ZenlessZoneZero, @"D:\Z\ZenlessZoneZero.exe", launch, registry);
 
-        GameRegistrySettings.Apply(GameType.ZenlessZoneZero, @"D:\Z\ZenlessZoneZero.exe",
-            new LaunchSettings { Fullscreen = false }, registry);
-        Assert.Equal(3, registry.GetDword(ZzzCn, GameRegistrySettings.FullscreenMode));
+        Assert.False(result.Applied);
+        Assert.Null(result.Note);
+        Assert.False(withBackup.Applied);
+        Assert.True(backup.IsEmpty);
+        Assert.Empty(registry.Keys[ZzzCn]);
+        Assert.Empty(registry.Keys[ZzzGlobal]);
+        Assert.Empty(GameRegistrySettings.CandidateKeys(GameType.ZenlessZoneZero, @"D:\Z\ZenlessZoneZero.exe", registry));
     }
 
     [Fact]
@@ -311,17 +363,17 @@ public class GameRegistrySettingsTests
     [Fact]
     public void 启动器登记了国际服安装路径时只写国际服键()
     {
-        var registry = new FakeRegistry(ZzzCn, ZzzGlobal);
-        RegisterHyp(registry, @"Software\Cognosphere\HYP\standalone\1_5\nap_global\Abc\nap_global",
-            "D:/Game/Steam/steamapps/common/Zenless Zone Zero/games/ZenlessZoneZero Game");
+        var registry = new FakeRegistry(StarRailCn, StarRailGlobal);
+        RegisterHyp(registry, @"Software\Cognosphere\HYP\1_0\hkrpg_global",
+            "D:/Game/Steam/steamapps/common/Star Rail Game");
 
-        var result = GameRegistrySettings.Apply(GameType.ZenlessZoneZero,
-            @"D:\Game\Steam\steamapps\common\Zenless Zone Zero\games\ZenlessZoneZero Game\ZenlessZoneZero.exe",
+        var result = GameRegistrySettings.Apply(GameType.StarRail,
+            @"D:\Game\Steam\steamapps\common\Star Rail Game\StarRail.exe",
             new LaunchSettings { Fullscreen = false }, registry);
 
-        Assert.Equal([ZzzGlobal], result.WrittenKeys);
-        Assert.Equal(3, registry.GetDword(ZzzGlobal, GameRegistrySettings.FullscreenMode));
-        Assert.Null(registry.GetDword(ZzzCn, GameRegistrySettings.FullscreenMode));
+        Assert.Equal([StarRailGlobal], result.WrittenKeys);
+        Assert.Equal(3, registry.GetDword(StarRailGlobal, GameRegistrySettings.FullscreenMode));
+        Assert.Null(registry.GetDword(StarRailCn, GameRegistrySettings.FullscreenMode));
     }
 
     [Fact]
@@ -425,14 +477,14 @@ public class GameRegistrySettingsTests
     }
 
     [Fact]
-    public void 只存了全屏时宽高用默认的1920x1080()
+    public void 只存了全屏时宽高用默认的4K()
     {
         var registry = new FakeRegistry(GenshinCn);
 
         GameRegistrySettings.ApplyWithBackup(GameType.Genshin, @"D:\Games\YuanShen.exe", new LaunchSettings { Fullscreen = true }, registry);
 
-        Assert.Equal(1920, registry.GetDword(GenshinCn, GameRegistrySettings.ResolutionWidth));
-        Assert.Equal(1080, registry.GetDword(GenshinCn, GameRegistrySettings.ResolutionHeight));
+        Assert.Equal(3840, registry.GetDword(GenshinCn, GameRegistrySettings.ResolutionWidth));
+        Assert.Equal(2160, registry.GetDword(GenshinCn, GameRegistrySettings.ResolutionHeight));
         Assert.Equal(1, registry.GetDword(GenshinCn, GameRegistrySettings.IsFullscreen));
     }
 
