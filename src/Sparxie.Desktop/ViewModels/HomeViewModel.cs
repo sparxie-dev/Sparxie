@@ -16,6 +16,11 @@ public sealed class HomeViewModel : ObservableObject
     private string _statusMessage = "准备就绪";
     private bool _isLaunching;
     private readonly HashSet<GameKey> _activeGames = new();
+
+    /// <summary>正在等 Steam 确认的会话（Steam 里点取消不会留任何痕迹，只能由用户在这里取消）。</summary>
+    private readonly Dictionary<GameKey, LauncherSession> _cancelableSessions = new();
+
+    private readonly HashSet<string> _cancelRequested = new();
     private LauncherSession? _zzzRunningSession;
     private bool _isZzzTouchMode = true;
     private bool _isSwitchingLayoutMode;
@@ -40,7 +45,7 @@ public sealed class HomeViewModel : ObservableObject
         GameEntries = new ObservableCollection<GameEntryViewModel>();
         SelectGameCommand = new ParameterRelayCommand(SelectGame);
         SelectProfileCommand = new ParameterRelayCommand(SelectProfile);
-        LaunchCommand = new AsyncRelayCommand(LaunchAsync, () => SelectedProfile is not null && !IsLaunching && !IsSelectedGameActive);
+        LaunchCommand = new AsyncRelayCommand(LaunchAsync, () => SelectedProfile is not null && !IsLaunching && (!IsSelectedGameActive || IsSelectedGameCancelable));
         ToggleZzzLayoutModeCommand = new AsyncRelayCommand(ToggleZzzLayoutModeAsync, () => CanToggleZzzLayoutMode);
         Refresh();
         try
@@ -572,8 +577,11 @@ public sealed class HomeViewModel : ObservableObject
     /// <summary>当前选中的游戏已有会话在运行（同款游戏同一时间只允许一个会话）。</summary>
     public bool IsSelectedGameActive => SelectedProfile is { } profile && (_activeGames.Contains(new GameKey(profile.Game)) || (_watchedProcess is not null && _watchedGame == new GameKey(profile.Game)));
 
-    /// <summary>启动按钮文字：启动中 / 运行中 / 启动游戏。</summary>
-    public string LaunchLabel => IsLaunching ? "启动中…" : IsSelectedGameActive ? "运行中" : "启动游戏";
+    /// <summary>当前选中的游戏正在等 Steam 确认：此时启动按钮变成“取消启动”。</summary>
+    public bool IsSelectedGameCancelable => SelectedProfile is { } profile && _cancelableSessions.ContainsKey(new GameKey(profile.Game));
+
+    /// <summary>启动按钮文字：启动中 / 取消启动 / 运行中 / 启动游戏。</summary>
+    public string LaunchLabel => IsLaunching ? "启动中…" : IsSelectedGameCancelable ? "取消启动" : IsSelectedGameActive ? "运行中" : "启动游戏";
 
     /// <summary>当前配置的游戏 EXE 路径问题；有问题时主页提示并提供「定位游戏」入口。</summary>
     public ExecutablePathIssue PathIssue => SelectedProfile is { } profile
@@ -600,6 +608,7 @@ public sealed class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(HasPathIssue));
         OnPropertyChanged(nameof(PathIssueMessage));
         OnPropertyChanged(nameof(IsSelectedGameActive));
+        OnPropertyChanged(nameof(IsSelectedGameCancelable));
         OnPropertyChanged(nameof(LaunchLabel));
         OnPropertyChanged(nameof(LaunchAutomationName));
         LaunchCommand.NotifyCanExecuteChanged();
@@ -760,7 +769,7 @@ public sealed class HomeViewModel : ObservableObject
 
     public string GameSettingsAutomationName => $"{GameNames.Display(SelectedGame)} 游戏设置";
 
-    public string LaunchAutomationName => IsSelectedGameActive ? $"{SwitcherLabel} 运行中" : $"启动 {SwitcherLabel}";
+    public string LaunchAutomationName => IsSelectedGameCancelable ? $"取消启动 {SwitcherLabel}" : IsSelectedGameActive ? $"{SwitcherLabel} 运行中" : $"启动 {SwitcherLabel}";
 
     /// <summary>游戏图标是异步下载的，加载完后补发属性变更并重建 Flyout 内容。</summary>
     public void NotifyGameIconsLoaded()
@@ -810,6 +819,12 @@ public sealed class HomeViewModel : ObservableObject
         }
 
         var profile = SelectedProfile;
+        if (_cancelableSessions.TryGetValue(new GameKey(profile.Game), out var waiting))
+        {
+            await CancelLaunchAsync(profile, waiting).ConfigureAwait(true);
+            return;
+        }
+
         await RefreshGameProcessAsync().ConfigureAwait(true);
         if (IsSelectedGameActive)
         {
@@ -886,6 +901,49 @@ public sealed class HomeViewModel : ObservableObject
         return true;
     }
 
+    /// <summary>放弃还在等 Steam 确认的启动；Host 随后以 Failed 结束会话，按钮回到“启动游戏”。</summary>
+    private async Task CancelLaunchAsync(GameProfile profile, LauncherSession waiting)
+    {
+        var game = new GameKey(profile.Game);
+        _cancelRequested.Add(waiting.SessionId);
+        SetCancelable(game, null);
+        StatusMessage = $"正在取消启动 {profile.DisplayName}…";
+        try
+        {
+            var response = await waiting.CancelAsync().ConfigureAwait(true);
+            if (!response.Applied)
+            {
+                _cancelRequested.Remove(waiting.SessionId);
+                StatusMessage = string.IsNullOrWhiteSpace(response.Message) ? "取消启动没有生效" : $"取消启动没有生效：{response.Message}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _cancelRequested.Remove(waiting.SessionId);
+            StatusMessage = $"取消启动失败：{ex.Message}";
+        }
+    }
+
+    private void SetCancelable(GameKey game, LauncherSession? session)
+    {
+        var changed = session is null
+            ? _cancelableSessions.Remove(game)
+            : !_cancelableSessions.TryGetValue(game, out var current) || !ReferenceEquals(current, session);
+        if (session is not null)
+        {
+            _cancelableSessions[game] = session;
+        }
+
+        if (changed)
+        {
+            RaiseLaunchState();
+        }
+    }
+
+    /// <summary>Host 在等 Steam 弹窗确认时发的事件：此时用户可以取消。</summary>
+    public static bool IsSteamWaitEvent(Sparxie.Contracts.Rpc.SessionEvent ev) =>
+        ev.State == "Starting" && ev.Stage == (int)Sparxie.Contracts.Errors.StageCode.WaitSteam;
+
     private async Task ObserveSessionAsync(LauncherSession session, GameKey game)
     {
         try
@@ -894,6 +952,12 @@ public sealed class HomeViewModel : ObservableObject
             {
                 if (ev.State is "Exited" or "Failed" or "HostCrashedBeforeRunning" or "HostCrashedAfterRunning")
                 {
+                    if (_cancelRequested.Remove(session.SessionId) && ev.State == "Failed")
+                    {
+                        StatusMessage = $"已取消启动 {session.Profile.DisplayName}";
+                        break;
+                    }
+
                     if (LaunchErrorInfo.IsFailureState(ev.State))
                     {
                         LaunchError = LaunchErrorInfo.FromSessionEnd(ev.State, ev.Message);
@@ -905,6 +969,18 @@ public sealed class HomeViewModel : ObservableObject
                     break;
                 }
 
+                if (IsSteamWaitEvent(ev))
+                {
+                    if (!_cancelRequested.Contains(session.SessionId))
+                    {
+                        SetCancelable(game, session);
+                    }
+
+                    StatusMessage = ev.Message;
+                    continue;
+                }
+
+                SetCancelable(game, null);
                 if (ev.State == "Running")
                 {
                     if (game == (GameKey)GameType.ZenlessZoneZero && !session.Profile.DisableTouchUi)
@@ -937,6 +1013,8 @@ public sealed class HomeViewModel : ObservableObject
             }
 
             // 终态事件、事件流中断或结束，都不再认为该游戏在运行。
+            _cancelRequested.Remove(session.SessionId);
+            SetCancelable(game, null);
             SetGameActive(game, false);
         }
     }

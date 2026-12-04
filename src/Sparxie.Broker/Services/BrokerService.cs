@@ -242,6 +242,56 @@ public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
         };
     }
 
+    /// <summary>取消还没进入 Running 的会话：只转发给 Host，由 Host 判断是否仍在启动阶段（已 Running 的会话不受影响）。</summary>
+    public override async Task<CancelSessionResponse> CancelSession(CancelSessionRequest request, ServerCallContext context)
+    {
+        if (string.IsNullOrWhiteSpace(request.RequestId))
+        {
+            return new CancelSessionResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.Validation,
+                ErrorCode = (int)ErrorCode.InvalidArgument,
+                Message = "requestId 不能为空",
+            };
+        }
+
+        if (!_registry.TryGet(request.SessionId, out var session))
+        {
+            return new CancelSessionResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.HostFault,
+                ErrorCode = (int)ErrorCode.SessionNotFound,
+                Message = "会话不存在",
+            };
+        }
+
+        try
+        {
+            await session.SendCommandAsync(new HostCommand { Command = "cancel_launch" }, context.CancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "转发取消启动失败: session={SessionId}", request.SessionId);
+            return new CancelSessionResponse
+            {
+                Applied = false,
+                Stage = (int)StageCode.HostFault,
+                ErrorCode = (int)ErrorCode.HostCrashedBeforeRunning,
+                Message = "Host 不可达，取消启动失败",
+            };
+        }
+
+        return new CancelSessionResponse
+        {
+            Applied = true,
+            Stage = (int)StageCode.Cleanup,
+            ErrorCode = (int)ErrorCode.None,
+            Message = "取消请求已下发",
+        };
+    }
+
     public override async Task StreamEvents(
         StreamEventsRequest request,
         IServerStreamWriter<SessionEvent> responseStream,

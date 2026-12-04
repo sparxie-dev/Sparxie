@@ -92,6 +92,19 @@ message SetLayoutModeResponse {
   string message = 4;
 }
 
+// 取消还没进入 Running 的会话（例如绝区零经 Steam 启动时在 Steam 里点了取消，Steam 不会留下任何日志，只能由用户主动放弃等待）。
+message CancelSessionRequest {
+  string request_id = 1;
+  string session_id = 2;
+}
+
+message CancelSessionResponse {
+  bool applied = 1;
+  int32 stage = 2;
+  int32 error_code = 3;
+  string message = 4;
+}
+
 message StreamEventsRequest {
   int32 protocol_version = 1;
   string request_id = 2;
@@ -116,7 +129,7 @@ message HostEvent {
 }
 
 message HostCommand {
-  string command = 1;    // set_target_fps / set_layout_mode / shutdown
+  string command = 1;    // set_target_fps / set_layout_mode / cancel_launch / shutdown
   int32 target_fps = 2;
   int32 layout_mode = 3;
 }
@@ -126,6 +139,7 @@ service SparxieBroker {
   rpc StartSession(StartSessionRequest) returns (StartSessionResponse);
   rpc SetTargetFps(SetTargetFpsRequest) returns (SetTargetFpsResponse);
   rpc SetLayoutMode(SetLayoutModeRequest) returns (SetLayoutModeResponse);
+  rpc CancelSession(CancelSessionRequest) returns (CancelSessionResponse);
   rpc StreamEvents(StreamEventsRequest) returns (stream SessionEvent);
 }
 

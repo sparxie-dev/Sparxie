@@ -40,8 +40,7 @@ public static partial class SteamLaunch
     {
         var processName = Path.GetFileNameWithoutExtension(executablePath);
         var before = Process.GetProcessesByName(processName).Select(process => process.Id).ToHashSet();
-        var logPath = FindLaunchLogPath();
-        var logOffset = LogLength(logPath);
+        var logs = FindLaunchLogPaths().Select(path => (Path: path, Offset: LogLength(path))).ToArray();
 
         using (Process.Start(new ProcessStartInfo { FileName = BuildUri(appId, arguments), UseShellExecute = true }))
         {
@@ -61,11 +60,14 @@ public static partial class SteamLaunch
                 process.Dispose();
             }
 
-            // Steam 启动失败（没有许可、区服不对、需要更新…）不会产生游戏进程，只会在 Steam 日志里留一行 launch error，
+            // Steam 启动失败（没有许可、区服不对、UAC 被取消、需要更新…）不会产生游戏进程，只会在 Steam 日志里留一行 launch error，
             // 不检查的话会一直傻等到超时。
-            if (TryParseLaunchError(ReadLogSince(logPath, logOffset), appId, out var launchError))
+            foreach (var (path, offset) in logs)
             {
-                throw new InvalidOperationException(launchError);
+                if (TryParseLaunchError(ReadLogSince(path, offset), appId, out var launchError))
+                {
+                    throw new InvalidOperationException(launchError);
+                }
             }
 
             await Task.Delay(200, cancellationToken).ConfigureAwait(false);
@@ -88,17 +90,27 @@ public static partial class SteamLaunch
         }
     }
 
-    /// <summary>Steam 的 webhelper_js.txt：启动失败会记一行 “LaunchGameAction: launch error 1 &lt;AppID&gt; LaunchApp AppError_5”。</summary>
-    public static string? FindLaunchLogPath()
+    /// <summary>
+    /// 能看到启动失败的两份 Steam 日志：steamwebhelper 的 <c>webhelper_js.txt</c>（“LaunchGameAction: launch error 1 &lt;AppID&gt; LaunchApp AppError_5”）
+    /// 和 Steam 客户端自己的 <c>console_log.txt</c>（“GameAction [AppID &lt;AppID&gt;, ActionID 1] : LaunchApp failed with AppError_5”）。
+    /// 后者不依赖 Steam 界面进程，任何一份先出现都算。
+    /// </summary>
+    public static string[] FindLaunchLogPaths()
     {
         try
         {
             var steamPath = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")?.GetValue("SteamPath") as string;
-            return string.IsNullOrWhiteSpace(steamPath) ? null : Path.Combine(steamPath.Replace('/', '\\'), "logs", "webhelper_js.txt");
+            if (string.IsNullOrWhiteSpace(steamPath))
+            {
+                return [];
+            }
+
+            var logs = Path.Combine(steamPath.Replace('/', '\\'), "logs");
+            return [Path.Combine(logs, "webhelper_js.txt"), Path.Combine(logs, "console_log.txt")];
         }
         catch
         {
-            return null;
+            return [];
         }
     }
 
@@ -143,25 +155,32 @@ public static partial class SteamLaunch
     public static bool TryParseLaunchError(string logText, string appId, out string message)
     {
         message = string.Empty;
-        foreach (Match match in LaunchErrorPattern().Matches(logText))
+        foreach (var pattern in new[] { WebHelperErrorPattern(), ConsoleErrorPattern() })
         {
-            if (match.Groups[1].Value != appId)
+            foreach (Match match in pattern.Matches(logText))
             {
-                continue;
-            }
+                if (match.Groups[1].Value != appId)
+                {
+                    continue;
+                }
 
-            var code = match.Groups[2].Value;
-            message = code switch
-            {
-                "5" => "Steam 启动失败：当前 Steam 账号没有这款游戏的许可（AppError_5）。请确认登录的是购买了绝区零的账号、区服也对得上。",
-                _ => $"Steam 启动失败（AppError_{code}）。请在 Steam 里看看具体提示。",
-            };
-            return true;
+                var code = match.Groups[2].Value;
+                message = code switch
+                {
+                    "5" => "Steam 启动失败：当前 Steam 账号没有这款游戏的许可（AppError_5）。请确认登录的是购买了绝区零的账号、区服也对得上。",
+                    "46" => "Steam 启动被取消：游戏需要管理员权限，Windows 的提权确认（UAC）被取消了（AppError_46）。请重新启动并在弹窗里点“是”。",
+                    _ => $"Steam 启动失败（AppError_{code}）。请在 Steam 里看看具体提示。",
+                };
+                return true;
+            }
         }
 
         return false;
     }
 
     [GeneratedRegex(@"launch error \d+ (\d+) LaunchApp AppError_(\d+)")]
-    private static partial Regex LaunchErrorPattern();
+    private static partial Regex WebHelperErrorPattern();
+
+    [GeneratedRegex(@"GameAction \[AppID (\d+), ActionID \d+\] : LaunchApp failed with AppError_(\d+)")]
+    private static partial Regex ConsoleErrorPattern();
 }

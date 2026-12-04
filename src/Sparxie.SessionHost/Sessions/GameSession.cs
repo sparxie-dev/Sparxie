@@ -312,6 +312,9 @@ public sealed class GameSession : IAsyncDisposable
         // 绝区零 Steam 版：经 Steam 拉起（目录里有 steam_appid.txt），其余直接运行 EXE。
         if (GameIds.TryGetBuiltIn(_options.Profile.Game, out var steamGame) && steamGame == GameType.ZenlessZoneZero && SteamLaunch.IsSteamInstall(_options.Profile.ExecutablePath))
         {
+            // Steam 里点取消不会留下任何日志，Host 无从得知；先告诉界面“在等 Steam”，界面据此提供“取消启动”。
+            await EmitAsync(SessionStates.Starting, StageCode.WaitSteam, ErrorCode.None,
+                "已请求 Steam 启动游戏，请在 Steam 弹出的窗口里确认；如果取消了，点“取消启动”后重新启动", cancellationToken).ConfigureAwait(false);
             return await SteamLaunch.StartAsync(
                 SteamLaunch.ZenlessZoneZeroAppId,
                 _options.Profile.ExecutablePath,

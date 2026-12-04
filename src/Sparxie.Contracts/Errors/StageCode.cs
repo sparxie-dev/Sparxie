@@ -17,4 +17,5 @@ public enum StageCode
     Wait,
     HostFault,
     Cleanup,
+    WaitSteam,
 }

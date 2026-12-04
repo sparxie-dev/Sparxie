@@ -159,6 +159,18 @@ public class BrokerClient : IAsyncDisposable
         }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<CancelSessionResponse> CancelSessionAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var client = await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+        return await client.CancelSessionAsync(new CancelSessionRequest
+        {
+            RequestId = Guid.NewGuid().ToString("N"),
+            SessionId = sessionId,
+        }, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<BrokerEventStream> OpenEventStreamAsync(
         CancellationToken cancellationToken = default)
     {

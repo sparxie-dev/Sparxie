@@ -64,6 +64,11 @@ public sealed class HostService : SparxieHost.SparxieHostBase
             }
         });
 
+        // 会话不绑 RPC 的取消令牌：启动器 / Broker 退出（RPC 断开）后，已经 Running 的会话继续到游戏退出——
+        // 触屏 Hook 归 Host 持有，Host 一停触屏就失效；退出后的注册表恢复也由 Host 做。
+        // 还没进入 Running 就断开（启动中退出启动器）仍然取消，避免留下没人管的半启动游戏。
+        using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.ApplicationStopping);
+
         var commandTask = Task.Run(async () =>
         {
             try
@@ -85,6 +90,18 @@ public sealed class HostService : SparxieHost.SparxieHostBase
                                 _logger.LogWarning(ex, "热切换布局模式失败: mode={Mode}", command.LayoutMode);
                             }
                             break;
+                        case "cancel_launch" when !session.IsRunning:
+                            // 用户放弃还没进入 Running 的启动（如 Steam 里点了取消、没有任何日志可判断）：走与 RPC 断开相同的取消路径。
+                            try
+                            {
+                                sessionCts.Cancel();
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                // 会话已经收尾
+                            }
+
+                            break;
                         case "shutdown":
                             // 预留：停止会话命令（首版 UI 不提供）
                             break;
@@ -99,10 +116,6 @@ public sealed class HostService : SparxieHost.SparxieHostBase
             }
         });
 
-        // 会话不绑 RPC 的取消令牌：启动器 / Broker 退出（RPC 断开）后，已经 Running 的会话继续到游戏退出——
-        // 触屏 Hook 归 Host 持有，Host 一停触屏就失效；退出后的注册表恢复也由 Host 做。
-        // 还没进入 Running 就断开（启动中退出启动器）仍然取消，避免留下没人管的半启动游戏。
-        using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.ApplicationStopping);
         using var disconnectRegistration = context.CancellationToken.Register(() =>
         {
             if (!session.IsRunning)

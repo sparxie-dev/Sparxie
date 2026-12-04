@@ -82,6 +82,12 @@ public sealed class LauncherClient : IAsyncDisposable
         return _broker.SetLayoutModeAsync(sessionId, mode, cancellationToken);
     }
 
+    internal Task<CancelSessionResponse> CancelSessionAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        return _broker.CancelSessionAsync(sessionId, cancellationToken);
+    }
+
     private async Task EnsureControlStreamAsync(CancellationToken cancellationToken)
     {
         await _controlGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -276,6 +282,12 @@ public sealed class LauncherSession
         CancellationToken cancellationToken = default)
     {
         return _owner.SetLayoutModeAsync(SessionId, mode, cancellationToken);
+    }
+
+    /// <summary>取消还没进入 Running 的会话（Host 仍在启动阶段才会生效）；会话随后以 Failed 终态结束。</summary>
+    public Task<CancelSessionResponse> CancelAsync(CancellationToken cancellationToken = default)
+    {
+        return _owner.CancelSessionAsync(SessionId, cancellationToken);
     }
 
     internal void Publish(SessionEvent ev)

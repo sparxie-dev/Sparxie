@@ -80,4 +80,27 @@ public sealed class SteamLaunchTests : IDisposable
         Assert.True(SteamLaunch.TryParseLaunchError("launch error 1 4162040 LaunchApp AppError_12", "4162040", out var message));
         Assert.Contains("AppError_12", message);
     }
+
+    [Fact]
+    public void 识别Steam客户端日志里的启动失败()
+    {
+        const string log = "[2026-12-02 12:10:30] GameAction [AppID 4162040, ActionID 5] : LaunchApp failed with AppError_5 (x)\n";
+
+        Assert.True(SteamLaunch.TryParseLaunchError(log, "4162040", out var message));
+        Assert.Contains("没有这款游戏的许可", message);
+        Assert.False(SteamLaunch.TryParseLaunchError(log, "1812620", out _));
+    }
+
+    [Fact]
+    public void UAC被取消给出明确提示_两份日志都认()
+    {
+        const string webHelper = "SteamUI: WARNING: LaunchGameAction: launch error 1 4162040 LaunchApp AppError_46 \"cancelled\" (0x4C7)";
+        const string console = "GameAction [AppID 4162040, ActionID 7] : LaunchApp failed with AppError_46 (0x4C7)";
+
+        foreach (var log in new[] { webHelper, console })
+        {
+            Assert.True(SteamLaunch.TryParseLaunchError(log, "4162040", out var message));
+            Assert.Contains("UAC", message);
+        }
+    }
 }
