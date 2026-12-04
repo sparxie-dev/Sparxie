@@ -1,0 +1,85 @@
+# 推送 v* 标签（如 v0.3.0、v0.3.0-preview.1）时构建、测试、打包并创建 GitHub Release。
+# 版本号取自标签（去掉前缀 v），同时作为 Desktop / Broker / SessionHost 的程序集版本。
+# 含连字符的版本（预发布后缀）会标记为 prerelease。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      TAG_NAME: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析版本号
+        id: version
+        shell: pwsh
+        run: |
+          $version = $env:TAG_NAME -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "标签不是有效的语义化版本: $env:TAG_NAME" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$($version.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 安装 .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 构建 native HoyoTouchCore
+        shell: pwsh
+        run: |
+          $cmake = Get-ChildItem "C:/Program Files/Microsoft Visual Studio" -Recurse -Filter cmake.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'CMake\\CMake\\bin' } | Select-Object -First 1
+          if (-not $cmake) { throw "未找到 VS 自带 cmake" }
+          & $cmake.FullName -G "Visual Studio 18 2026" -A x64 -S native/HoyoTouchCore -B native/HoyoTouchCore/build
+          if ($LASTEXITCODE -ne 0) { throw "native CMake 配置失败" }
+          & $cmake.FullName --build native/HoyoTouchCore/build --config Release
+          if ($LASTEXITCODE -ne 0) { throw "native 构建失败" }
+          if (-not (Test-Path "native/HoyoTouchCore/build/Release/HoyoTouchCore.dll")) {
+            throw "native 构建缺少 HoyoTouchCore.dll"
+          }
+
+      - name: 还原并构建
+        run: dotnet build Sparxie.slnx -c Release --nologo
+
+      - name: 下载并校验固定 ZZZ Runtime
+        run: |
+          python build/package_runtime.py download-runtime --destination zzz-runtime.zip
+          python build/package_runtime.py prepare-runtime --archive zzz-runtime.zip --destination runtime/zzz
+
+      - name: 复制 native DLL 到测试输出（HoyoAbi.Tests 冒烟）
+        shell: pwsh
+        run: |
+          Copy-Item "native/HoyoTouchCore/build/Release/HoyoTouchCore.dll" "tests/HoyoAbi.Tests/bin/Release/net10.0/" -Force
+
+      - name: 打包桌面应用
+        shell: pwsh
+        run: ./build/package_desktop.ps1 -Version ${{ steps.version.outputs.version }} -RuntimeDirectory runtime/zzz -OutputDirectory artifacts
+
+      - name: 运行全部测试（含发布 ZIP 审计）
+        run: dotnet test Sparxie.slnx -c Release --no-build --nologo -v q
+
+      - name: 创建 GitHub Release
+        shell: pwsh
+        run: |
+          $zip = "artifacts/Sparxie-desktop-${{ steps.version.outputs.version }}-win-x64.zip"
+          if (-not (Test-Path $zip)) { throw "缺少发布包: $zip" }
+          $ghArgs = @($env:TAG_NAME, $zip, '--title', $env:TAG_NAME, '--generate-notes', '--verify-tag')
+          if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $ghArgs += '--prerelease' }
+          gh release create @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败" }
