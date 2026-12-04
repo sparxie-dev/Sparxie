@@ -1,3 +1,4 @@
+using System.Reflection;
 using Grpc.Core;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,7 +18,9 @@ namespace Sparxie.Broker.Services;
 /// </summary>
 public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
 {
-    public const string BrokerVersion = "0.2.1";
+    public static readonly string BrokerVersion =
+        typeof(BrokerService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? "unknown";
 
     private readonly ILogger<BrokerService> _logger;
     private readonly SessionRegistry _registry;
