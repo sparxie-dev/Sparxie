@@ -100,7 +100,7 @@ Sparxie 不是传统的“游戏门户”或“功能面板”，而是面向 Wi
 - **左栏（固定 380）**：游戏相关——名称（仅多配置时显示）、游戏 EXE（带浏览）、进程优先级，以及“启动设置”卡（见 4.3.1）。
 - **右栏**：帧率卡 + 原神的“触控 UI 缩放”卡（叠在帧率卡下面）。帧率的开关与数值合并为一行；开关关闭时只**禁用**对应数值，不隐藏，因此高度宽度都不变；原神多一行“帧率档位映射”（跟随游戏内档位 + 30/60 档数值）。
 - **响应式**：按面板实际宽度切换——够宽（≥ 约 980 DIP）时左 380 | 右 * 两栏；不够宽时折成单列，右栏接到左栏下面。不用窗口宽度的 AdaptiveTrigger（受 DPI 缩放影响，会在默认窗口大小下误触发）。
-- **绝区零**没有帧率与优先级设置：只显示一张铺满宽度的“游戏”卡（名称、EXE），不留空的右栏。
+- **绝区零**没有帧率与优先级设置：只显示一张铺满宽度的“游戏”卡（名称、EXE）、“移动端自定义布局”卡（含跨配置按分辨率自动切换与布局库管理、单账号手动导出/覆盖）与“分辨率”卡，不留空的右栏。
 - **配置 ID 不在界面出现**，新建时自动生成不重复的 ID。
 
 ### 4.1.1 游戏 EXE：自动查找 + 浏览
@@ -195,6 +195,7 @@ Sparxie 不是传统的“游戏门户”或“功能面板”，而是面向 Wi
 - **游戏启动后**（下拉）：保持窗口不变 / 最小化主窗口（游戏进入运行状态后才生效，启动失败不会最小化）。
 - **外部链接启动（`sparxie://`）**（开关）：在 `HKCU` 注册 `sparxie://` 自定义 URL 协议（无需管理员权限），支持 `sparxie://open` 与 `sparxie://launch/<配置ID>`，外部触发启动前弹窗确认；便携目录移动后启动时自动同步注册路径。
 - **联动 Starward 游戏计时**（开关）：游戏启动后通过 `starward://playtime` 协议通知 Starward 同步计时（仅内置游戏生效、不直接读写 Starward 数据库、未安装时自动跳过）；Sparxie 自身同时以 60 秒心跳累计本地游玩时长。
+- **绝区零按分辨率自动切换触屏布局**（开关，默认关闭）：与绝区零设置页双向同步；开启后，在绝区零触屏会话启动前按目标分辨率（或 1.5% 容差内同宽高比预设回退）自动合并写入 `USD_<uid>.bin` 的 9 个布局键（保留其余账号数据并自动备份 `.sparxie.bak`），正常退出后自动捕获改动写入跨配置共享布局库（`zzz-layouts/`）；`disableTouchUi` 跳过，运行中热切换不影响退出捕获。
 - **调试模式**（开关）：在主页显示启动与注入状态条；也可用环境变量 `SPARXIE_DEBUG=1` 开启。
 - **第三方游戏插件**：展示已导入插件状态与启停操作，支持拖放/本地导入（`.zip` 或文件夹），并提供“浏览插件市场”入口打开全窗社区插件市场页（下载后默认不启用，仍需手动核对哈希并确认）。
 - **数据与诊断**：打开配置目录、打开日志目录、导出脱敏诊断包（仅日志与环境信息，不含 config.json，写入数据目录下的 `diagnostics\`）。
@@ -219,8 +220,9 @@ Sparxie 不是传统的“游戏门户”或“功能面板”，而是面向 Wi
 ## 7. 数据边界
 
 ```text
-config.json         唯一配置文件：schemaVersion / selectedProfileId / profiles[] / desktop{ theme, selectedGame, lastProfileByGame, closeAction, afterLaunch, debugMode, customBackgroundPath, useSingleBackground, enableUrlProtocol, enableStarwardPlaytime, autoCheckUpdate, updateChannel, updateSource, ... }
+config.json         唯一配置文件：schemaVersion / selectedProfileId / profiles[] / desktop{ theme, selectedGame, lastProfileByGame, closeAction, afterLaunch, debugMode, customBackgroundPath, useSingleBackground, enableUrlProtocol, enableStarwardPlaytime, autoSyncZzzMobileLayout, autoCheckUpdate, updateChannel, updateSource, ... }
 playtime.json       自有游戏游玩时长记录（60 秒心跳原子落盘，与 Starward 协议联动解耦）
+zzz-layouts/        绝区零跨配置移动端布局库（按 `<宽>x<高>.json` 存储，兼容手动导出格式）
 logs/               desktop.log、broker-*.log、host-*.log（Broker/Host 日志含会话事件：阶段、错误码、消息）
 cache/backgrounds/  背景图与游戏图标缓存
 ```

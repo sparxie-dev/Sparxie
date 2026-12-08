@@ -101,6 +101,14 @@
                     </Border>
                     <Border Style="{StaticResource GlassCard}">
                         <StackPanel Spacing="4">
+                            <ToggleSwitch Header="绝区零按分辨率自动切换触屏布局"
+                                          IsOn="{Binding Settings.AutoSyncZzzMobileLayout, Mode=TwoWay}" />
+                            <TextBlock Text="启动前按目标分辨率或同比例预设自动应用，退出后自动保存改动（跨绝区零配置共享）。"
+                                       Style="{StaticResource CaptionText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource GlassCard}">
+                        <StackPanel Spacing="4">
                             <ToggleSwitch Header="调试模式" IsOn="{Binding Settings.DebugMode, Mode=TwoWay}" />
                         </StackPanel>
                     </Border>

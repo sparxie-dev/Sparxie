@@ -26,7 +26,7 @@ public static class ZzzMobileLayoutService
     ];
 
     private static readonly HashSet<string> LayoutKeySet = new(LayoutKeys, StringComparer.Ordinal);
-    private static readonly JsonSerializerOptions PrettyExportOptions = new() { WriteIndented = true };
+    internal static readonly JsonSerializerOptions PrettyExportOptions = new() { WriteIndented = true };
     private static readonly JsonSerializerOptions CompactUsdOptions = new() { WriteIndented = false };
 
     public static string? ResolveLocalStorageDirectory(string? executableOrGamePath)
@@ -72,35 +72,58 @@ public static class ZzzMobileLayoutService
         return accounts;
     }
 
-    /// <summary>从指定 USD_&lt;uid&gt;.bin 仅提取 9 个布局键并写出为 JSON 文件。</summary>
-    public static ZzzMobileLayoutPackage ExportLayoutToFile(string usdFilePath, string outputJsonPath)
+    /// <summary>尝试从指定 USD_&lt;uid&gt;.bin 读取 9 个布局键；文件中尚无任何布局键时返回 null。</summary>
+    public static ZzzMobileLayoutPackage? TryReadLayoutPackage(string usdFilePath)
     {
         var root = ReadUsdJsonObject(usdFilePath);
         var layout = ExtractLayoutKeys(root);
         if (layout.Count == 0)
         {
-            throw new InvalidOperationException("该账号配置文件中尚未包含移动端自定义布局数据，请先在游戏内调整并保存一次移动端按键布局。");
+            return null;
         }
 
         TryExtractUid(Path.GetFileName(usdFilePath), out var sourceUid);
-        var doc = new JsonObject { ["format"] = ExportFormatId };
-        if (!string.IsNullOrEmpty(sourceUid))
+        return new ZzzMobileLayoutPackage(
+            SourceUid: string.IsNullOrEmpty(sourceUid) ? null : sourceUid,
+            Layout: layout,
+            ReplaceMissingKeys: true);
+    }
+
+    /// <summary>生成仅含 9 个布局键的确定性紧凑 JSON，用于判断布局内容是否实质变化。</summary>
+    public static string CanonicalizeLayout(JsonObject layout)
+    {
+        var canonical = new JsonObject();
+        foreach (var key in LayoutKeys)
         {
-            doc["sourceUid"] = sourceUid;
+            if (layout.TryGetPropertyValue(key, out var value))
+            {
+                canonical[key] = NormalizeNode(value);
+            }
         }
 
-        doc["layout"] = layout.DeepClone();
+        return canonical.ToJsonString(CompactUsdOptions);
+    }
+
+    /// <summary>从指定 USD_&lt;uid&gt;.bin 仅提取 9 个布局键并写出为 JSON 文件。</summary>
+    public static ZzzMobileLayoutPackage ExportLayoutToFile(string usdFilePath, string outputJsonPath)
+    {
+        var package = TryReadLayoutPackage(usdFilePath)
+            ?? throw new InvalidOperationException("该账号配置文件中尚未包含移动端自定义布局数据，请先在游戏内调整并保存一次移动端按键布局。");
+
+        var doc = new JsonObject { ["format"] = ExportFormatId };
+        if (!string.IsNullOrEmpty(package.SourceUid))
+        {
+            doc["sourceUid"] = package.SourceUid;
+        }
+
+        doc["layout"] = package.Layout.DeepClone();
         if (Path.GetDirectoryName(outputJsonPath) is { Length: > 0 } outputDir)
         {
             Directory.CreateDirectory(outputDir);
         }
 
         AtomicFile.WriteAllTextAtomic(outputJsonPath, doc.ToJsonString(PrettyExportOptions));
-
-        return new ZzzMobileLayoutPackage(
-            SourceUid: string.IsNullOrEmpty(sourceUid) ? null : sourceUid,
-            Layout: layout,
-            ReplaceMissingKeys: true);
+        return package;
     }
 
     /// <summary>读取并校验布局 JSON；兼容本工具导出格式（含 layout 字段）与直接包含布局键的扁平 JSON。</summary>
@@ -197,7 +220,7 @@ public static class ZzzMobileLayoutService
             preservedOtherCount);
     }
 
-    private static JsonObject ExtractLayoutKeys(JsonObject source)
+    internal static JsonObject ExtractLayoutKeys(JsonObject source)
     {
         var layout = new JsonObject();
         foreach (var key in LayoutKeys)
@@ -209,6 +232,33 @@ public static class ZzzMobileLayoutService
         }
 
         return layout;
+    }
+
+    private static JsonNode? NormalizeNode(JsonNode? node)
+    {
+        switch (node)
+        {
+            case null:
+                return null;
+            case JsonObject obj:
+                var sorted = new JsonObject();
+                foreach (var key in obj.Select(kvp => kvp.Key).OrderBy(k => k, StringComparer.Ordinal))
+                {
+                    sorted[key] = NormalizeNode(obj[key]);
+                }
+
+                return sorted;
+            case JsonArray arr:
+                var copy = new JsonArray();
+                foreach (var item in arr)
+                {
+                    copy.Add(NormalizeNode(item));
+                }
+
+                return copy;
+            default:
+                return node.DeepClone();
+        }
     }
 
     private static JsonObject ReadUsdJsonObject(string usdFilePath)
@@ -226,7 +276,7 @@ public static class ZzzMobileLayoutService
         return parsed as JsonObject ?? throw new InvalidDataException("解码后的账号配置根节点不是 JSON 对象。");
     }
 
-    private static string? OptionalString(JsonObject obj, string key) =>
+    internal static string? OptionalString(JsonObject obj, string key) =>
         obj[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static bool TryExtractUid(string fileName, out string uid)

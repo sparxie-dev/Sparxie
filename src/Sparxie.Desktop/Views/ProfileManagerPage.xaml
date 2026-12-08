@@ -352,49 +352,108 @@
                                 Visibility="{Binding IsZzz, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Spacing="14">
                                 <TextBlock Text="移动端自定义布局" Style="{StaticResource SectionHeading}" />
-                                <TextBlock Text="导出或覆盖绝区零移动端自定义按键布局（仅替换 9 个布局键，保留同文件内其余账号本地数据，支持跨 UID / 跨设备导入；修改后重启游戏生效）。"
-                                           Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,-6,0,0" />
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <ComboBox Header="账号配置 (UID)" HorizontalAlignment="Stretch" MinHeight="48"
-                                              ItemsSource="{Binding DataContext.Profiles.ZzzAccounts, ElementName=ProfileRoot}"
-                                              SelectedItem="{Binding DataContext.Profiles.SelectedZzzAccount, ElementName=ProfileRoot, Mode=TwoWay}"
-                                              DisplayMemberPath="DisplayName"
-                                              IsEnabled="{Binding DataContext.Profiles.HasZzzAccounts, ElementName=ProfileRoot}"
-                                              PlaceholderText="未检测到账号配置文件" />
-                                    <Button Grid.Column="1" VerticalAlignment="Bottom" MinHeight="48" Padding="14,0"
-                                            Click="RefreshZzzAccountsClick"
-                                            AutomationProperties.Name="刷新账号布局列表" ToolTipService.ToolTip="刷新账号列表">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                                            <TextBlock Text="刷新" />
-                                        </StackPanel>
-                                    </Button>
-                                </Grid>
-                                <TextBlock Text="{Binding DataContext.Profiles.ZzzLayoutHint, ElementName=ProfileRoot}"
-                                           Style="{StaticResource CaptionText}" TextWrapping="Wrap"
-                                           Foreground="{ThemeResource SystemFillColorCautionBrush}" Margin="0,-4,0,0"
-                                           Visibility="{Binding DataContext.Profiles.HasZzzLayoutHint, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button MinHeight="44" Padding="14,0" Click="ExportZzzLayoutClick"
+                                <!-- 跨配置自动切换与分辨率布局库 -->
+                                <StackPanel Spacing="10">
+                                    <ToggleSwitch Header="启动时按分辨率自动切换与同步布局"
+                                                  IsOn="{Binding DataContext.Profiles.AutoSyncZzzMobileLayout, ElementName=ProfileRoot, Mode=TwoWay}"
+                                                  AutomationProperties.Name="绝区零启动时按分辨率自动切换与同步移动端布局" />
+                                    <TextBlock Text="{Binding DataContext.Profiles.ZzzTargetResolutionSummary, ElementName=ProfileRoot}"
+                                               Style="{StaticResource CaptionText}" TextWrapping="Wrap"
+                                               Visibility="{Binding DataContext.Profiles.HasZzzTargetResolutionSummary, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <Button MinHeight="44" Padding="14,0" HorizontalAlignment="Left"
+                                            Click="SaveZzzLayoutPresetClick"
                                             IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
-                                            AutomationProperties.Name="导出移动端自定义布局">
+                                            AutomationProperties.Name="保存当前账号移动端布局到跨配置布局库">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xEDE1;" FontSize="14" />
-                                            <TextBlock Text="导出布局…" />
+                                            <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                                            <TextBlock Text="保存当前账号到布局库" />
                                         </StackPanel>
                                     </Button>
-                                    <Button MinHeight="44" Padding="14,0" Click="ImportZzzLayoutClick"
-                                            IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
-                                            AutomationProperties.Name="导入并覆盖移动端自定义布局">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon Glyph="&#xE896;" FontSize="14" />
-                                            <TextBlock Text="导入并覆盖…" />
-                                        </StackPanel>
-                                    </Button>
+                                    <ItemsControl ItemsSource="{Binding DataContext.Profiles.ZzzLayoutPresets, ElementName=ProfileRoot}"
+                                                  Visibility="{Binding DataContext.Profiles.HasZzzLayoutPresets, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:ZzzLayoutPresetItemViewModel">
+                                                <Border Margin="0,0,0,8" Padding="12,10" CornerRadius="10"
+                                                        Background="{ThemeResource GlassOverlayBrush}"
+                                                        BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1">
+                                                    <Grid ColumnSpacing="12">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock Text="{x:Bind ResolutionText}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                            <Button Content="应用" MinHeight="36" Padding="12,0"
+                                                                    Tag="{x:Bind Preset}" IsEnabled="{x:Bind CanApply, Mode=OneWay}"
+                                                                    Click="ApplyZzzPresetClick"
+                                                                    AutomationProperties.Name="{x:Bind ApplyAutomationName}" />
+                                                            <Button Content="导出…" MinHeight="36" Padding="12,0"
+                                                                    Tag="{x:Bind Preset}"
+                                                                    Click="ExportZzzPresetClick"
+                                                                    AutomationProperties.Name="{x:Bind ExportAutomationName}" />
+                                                            <Button Content="删除" MinHeight="36" Padding="12,0"
+                                                                    Tag="{x:Bind Preset}"
+                                                                    Click="DeleteZzzPresetClick"
+                                                                    AutomationProperties.Name="{x:Bind DeleteAutomationName}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <Border Style="{StaticResource RowDivider}" />
+
+                                <!-- 单账号手动导出与覆盖 -->
+                                <StackPanel Spacing="12">
+                                    <TextBlock Text="仅替换 9 个移动端布局键并保留其余账号本地数据，支持跨 UID / 跨设备导入；修改后重启游戏生效。"
+                                               Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Header="账号配置 (UID)" HorizontalAlignment="Stretch" MinHeight="48"
+                                                  ItemsSource="{Binding DataContext.Profiles.ZzzAccounts, ElementName=ProfileRoot}"
+                                                  SelectedItem="{Binding DataContext.Profiles.SelectedZzzAccount, ElementName=ProfileRoot, Mode=TwoWay}"
+                                                  DisplayMemberPath="DisplayName"
+                                                  IsEnabled="{Binding DataContext.Profiles.HasZzzAccounts, ElementName=ProfileRoot}"
+                                                  PlaceholderText="未检测到账号配置文件" />
+                                        <Button Grid.Column="1" VerticalAlignment="Bottom" MinHeight="48" Padding="14,0"
+                                                Click="RefreshZzzAccountsClick"
+                                                AutomationProperties.Name="刷新账号布局列表" ToolTipService.ToolTip="刷新账号列表">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                                <TextBlock Text="刷新" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                    <TextBlock Text="{Binding DataContext.Profiles.ZzzLayoutHint, ElementName=ProfileRoot}"
+                                               Style="{StaticResource CaptionText}" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource SystemFillColorCautionBrush}" Margin="0,-4,0,0"
+                                               Visibility="{Binding DataContext.Profiles.HasZzzLayoutHint, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button MinHeight="44" Padding="14,0" Click="ExportZzzLayoutClick"
+                                                IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
+                                                AutomationProperties.Name="导出移动端自定义布局">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xEDE1;" FontSize="14" />
+                                                <TextBlock Text="导出布局…" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button MinHeight="44" Padding="14,0" Click="ImportZzzLayoutClick"
+                                                IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
+                                                AutomationProperties.Name="导入并覆盖移动端自定义布局">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                                <TextBlock Text="导入并覆盖…" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

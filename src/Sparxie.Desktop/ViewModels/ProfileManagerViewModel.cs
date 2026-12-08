@@ -14,9 +14,12 @@ public sealed class ProfileManagerViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
     private readonly PlaytimeStore _playtimeStore;
+    private readonly ZzzMobileLayoutLibrary _zzzLayoutLibrary;
+    private readonly Func<(int Width, int Height)>? _primaryDisplaySizeProvider;
     private ProfileEditorViewModel? _selectedProfile;
     private ZzzAccountStorageInfo? _selectedZzzAccount;
     private string _zzzLayoutHint = string.Empty;
+    private string _zzzTargetResolutionSummary = string.Empty;
     private string _statusMessage = string.Empty;
     private InfoBarSeverity _statusSeverity = InfoBarSeverity.Informational;
     private bool _isRebuilding;
@@ -29,10 +32,15 @@ public sealed class ProfileManagerViewModel : ObservableObject
         DesktopDataService data,
         IGameFinderEnvironment? finderEnvironment = null,
         IGameRegistry? registry = null,
-        PlaytimeStore? playtimeStore = null)
+        PlaytimeStore? playtimeStore = null,
+        ZzzMobileLayoutLibrary? zzzLayoutLibrary = null,
+        Func<(int Width, int Height)>? primaryDisplaySizeProvider = null)
     {
         _data = data;
-        _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot, "playtime.json"));
+        var dataDir = Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot;
+        _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(dataDir, "playtime.json"));
+        _zzzLayoutLibrary = zzzLayoutLibrary ?? new ZzzMobileLayoutLibrary(Path.Combine(dataDir, "zzz-layouts"));
+        _primaryDisplaySizeProvider = primaryDisplaySizeProvider;
         _finderEnvironment = finderEnvironment ?? new SystemGameFinderEnvironment();
         _registry = registry ?? (finderEnvironment is null ? new CurrentUserGameRegistry() : null);
         Profiles = new ObservableCollection<ProfileEditorViewModel>();
@@ -43,10 +51,23 @@ public sealed class ProfileManagerViewModel : ObservableObject
         };
         _dispatcher = TryGetDispatcher();
         _playtimeStore.Updated += OnPlaytimeStoreUpdated;
+        _zzzLayoutLibrary.Changed += OnZzzLayoutLibraryChanged;
         NewCommand = new RelayCommand(NewProfile);
         CopyCommand = new RelayCommand(CopyProfile, () => SelectedProfile is not null);
         DeleteCommand = new RelayCommand(Delete, () => SelectedProfile is not null);
         Refresh();
+    }
+
+    private void OnZzzLayoutLibraryChanged()
+    {
+        if (_dispatcher is { } dispatcher)
+        {
+            dispatcher.TryEnqueue(RefreshZzzLayoutPresets);
+        }
+        else
+        {
+            RefreshZzzLayoutPresets();
+        }
     }
 
     private void OnPlaytimeStoreUpdated(string profileId, PlaytimeRecord record)
@@ -84,6 +105,58 @@ public sealed class ProfileManagerViewModel : ObservableObject
 
     public ObservableCollection<ZzzAccountStorageInfo> ZzzAccounts { get; } = [];
 
+    public ObservableCollection<ZzzLayoutPresetItemViewModel> ZzzLayoutPresets { get; } = [];
+
+    public bool HasZzzLayoutPresets => ZzzLayoutPresets.Count > 0;
+
+    /// <summary>在本页修改共享桌面偏好（如绝区零自动布局同步）后触发，通知应用设置抽屉刷新。</summary>
+    public event Action? PreferencesChanged;
+
+    public bool AutoSyncZzzMobileLayout
+    {
+        get => _data.Preferences.AutoSyncZzzMobileLayout;
+        set
+        {
+            var previous = _data.Preferences.AutoSyncZzzMobileLayout;
+            if (previous == value)
+            {
+                return;
+            }
+
+            try
+            {
+                _data.Preferences.AutoSyncZzzMobileLayout = value;
+                _data.SavePreferences();
+                OnPropertyChanged();
+                PreferencesChanged?.Invoke();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _data.Preferences.AutoSyncZzzMobileLayout = previous;
+                ReportError($"保存自动切换设置失败：{ex.Message}");
+                DesktopLog.Write("保存绝区零自动布局同步偏好失败", ex);
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public void NotifyPreferencesChanged() =>
+        OnPropertyChanged(nameof(AutoSyncZzzMobileLayout));
+
+    public string ZzzTargetResolutionSummary
+    {
+        get => _zzzTargetResolutionSummary;
+        private set
+        {
+            if (SetProperty(ref _zzzTargetResolutionSummary, value))
+            {
+                OnPropertyChanged(nameof(HasZzzTargetResolutionSummary));
+            }
+        }
+    }
+
+    public bool HasZzzTargetResolutionSummary => !string.IsNullOrEmpty(ZzzTargetResolutionSummary);
+
     public ZzzAccountStorageInfo? SelectedZzzAccount
     {
         get => _selectedZzzAccount;
@@ -92,6 +165,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
             if (SetProperty(ref _selectedZzzAccount, value))
             {
                 OnPropertyChanged(nameof(CanManageZzzLayout));
+                UpdatePresetCanApply();
             }
         }
     }
@@ -163,6 +237,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
             CopyCommand.NotifyCanExecuteChanged();
             OnPropertyChanged(nameof(HasSelection));
             RefreshZzzAccounts();
+            RefreshZzzLayoutPresets();
         }
     }
 
@@ -294,6 +369,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         DeleteCommand.NotifyCanExecuteChanged();
         CopyCommand.NotifyCanExecuteChanged();
         RefreshZzzAccounts();
+        RefreshZzzLayoutPresets();
     }
 
     /// <summary>为当前游戏立即新建并保存另一套配置（如另一个服务器），随后在表单里补全。</summary>
@@ -482,6 +558,17 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 RefreshZzzAccounts();
             }
         }
+        else if (ReferenceEquals(editor, SelectedProfile) && editor.IsZzz
+            && e.PropertyName is nameof(ProfileEditorViewModel.OverrideResolution)
+                or nameof(ProfileEditorViewModel.Fullscreen)
+                or nameof(ProfileEditorViewModel.CustomResolution)
+                or nameof(ProfileEditorViewModel.ResolutionIndex)
+                or nameof(ProfileEditorViewModel.CustomWidth)
+                or nameof(ProfileEditorViewModel.CustomHeight)
+                or nameof(ProfileEditorViewModel.ExtraArguments))
+        {
+            UpdateZzzTargetResolutionSummary();
+        }
 
         SaveEditor(editor);
     }
@@ -585,6 +672,143 @@ public sealed class ProfileManagerViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasZzzAccounts));
         OnPropertyChanged(nameof(CanManageZzzLayout));
+        UpdatePresetCanApply();
+    }
+
+    /// <summary>重新读取跨配置共享的绝区零分辨率布局库并刷新当前目标分辨率匹配提示。</summary>
+    public void RefreshZzzLayoutPresets()
+    {
+        ZzzLayoutPresets.Clear();
+        if (SelectedProfile is { IsZzz: true })
+        {
+            foreach (var preset in _zzzLayoutLibrary.ListPresets())
+            {
+                ZzzLayoutPresets.Add(new ZzzLayoutPresetItemViewModel(preset, CanManageZzzLayout));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasZzzLayoutPresets));
+        UpdateZzzTargetResolutionSummary();
+    }
+
+    private void UpdatePresetCanApply()
+    {
+        var canApply = CanManageZzzLayout;
+        foreach (var item in ZzzLayoutPresets)
+        {
+            item.CanApply = canApply;
+        }
+    }
+
+    private void UpdateZzzTargetResolutionSummary()
+    {
+        if (SelectedProfile is not { IsZzz: true } zzzProfile)
+        {
+            ZzzTargetResolutionSummary = string.Empty;
+            return;
+        }
+
+        var (width, height) = ZzzMobileLayoutLibrary.ResolveTargetResolution(
+            zzzProfile.BuildLaunchPreview(),
+            _primaryDisplaySizeProvider);
+        var ratio = ZzzMobileLayoutLibrary.FormatAspectRatio(width, height);
+        var match = _zzzLayoutLibrary.FindBestMatch(width, height);
+        ZzzTargetResolutionSummary = match.Kind switch
+        {
+            ZzzLayoutMatchKind.ExactResolution => $"当前目标 {width}×{height} ({ratio}) · 精确匹配",
+            ZzzLayoutMatchKind.AspectRatio when match.Preset is { } preset => $"当前目标 {width}×{height} ({ratio}) · 按比例匹配 {preset.ResolutionText}",
+            _ => $"当前目标 {width}×{height} ({ratio}) · 暂无匹配预设",
+        };
+    }
+
+    /// <summary>将当前选中账号的 9 键布局保存到跨配置布局库（按当前配置的目标分辨率入库）。</summary>
+    public bool SaveSelectedZzzAccountToLibrary()
+    {
+        if (SelectedProfile is not { IsZzz: true } zzzProfile || SelectedZzzAccount is not { } account)
+        {
+            ReportError("请先选择要保存的绝区零账号。");
+            return false;
+        }
+
+        try
+        {
+            var (width, height) = ZzzMobileLayoutLibrary.ResolveTargetResolution(
+                zzzProfile.BuildLaunchPreview(),
+                _primaryDisplaySizeProvider);
+            var saved = _zzzLayoutLibrary.SaveFromAccountFile(account.FilePath, width, height);
+            ReportSuccess($"已将 UID {account.Uid} 的移动端布局保存到布局库（{saved.ResolutionText}）", TimeSpan.FromSeconds(5));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportError($"保存到布局库失败：{ex.Message}");
+            DesktopLog.Write($"保存绝区零移动端布局到布局库失败（uid={account.Uid}）", ex);
+            return false;
+        }
+    }
+
+    /// <summary>将布局库中的指定预设合并覆盖到当前选中账号。</summary>
+    public bool ApplyZzzPresetToSelectedAccount(ZzzLayoutPreset preset)
+    {
+        if (SelectedZzzAccount is not { } account)
+        {
+            ReportError("请先选择要覆盖的绝区零账号。");
+            return false;
+        }
+
+        try
+        {
+            var result = _zzzLayoutLibrary.ApplyPresetToAccountFile(preset, account.FilePath, createBackup: true);
+            RefreshZzzAccounts();
+            ReportSuccess(
+                $"已将 {preset.ResolutionText} 预设应用到 UID {result.TargetUid}（替换 {result.ReplacedKeys.Count} 项），重启游戏生效",
+                TimeSpan.FromSeconds(6));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportError($"应用布局预设失败：{ex.Message}");
+            DesktopLog.Write($"应用绝区零布局预设失败（preset={preset.ResolutionKey}, uid={account.Uid}）", ex);
+            return false;
+        }
+    }
+
+    /// <summary>将布局库中的指定预设导出到外部 JSON 文件。</summary>
+    public bool ExportZzzPreset(ZzzLayoutPreset preset, string outputJsonPath)
+    {
+        try
+        {
+            _zzzLayoutLibrary.ExportPresetToFile(preset, outputJsonPath);
+            ReportSuccess($"已导出 {preset.ResolutionText} 移动端布局预设", TimeSpan.FromSeconds(5));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportError($"导出布局预设失败：{ex.Message}");
+            DesktopLog.Write($"导出绝区零布局预设失败（preset={preset.ResolutionKey}）", ex);
+            return false;
+        }
+    }
+
+    /// <summary>从跨配置布局库删除指定分辨率预设。</summary>
+    public bool DeleteZzzPreset(ZzzLayoutPreset preset)
+    {
+        try
+        {
+            if (!_zzzLayoutLibrary.DeletePreset(preset.Width, preset.Height))
+            {
+                return false;
+            }
+
+            ReportSuccess($"已删除 {preset.ResolutionText} 布局预设", TimeSpan.FromSeconds(4));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportError($"删除布局预设失败：{ex.Message}");
+            DesktopLog.Write($"删除绝区零布局预设失败（preset={preset.ResolutionKey}）", ex);
+            return false;
+        }
     }
 
     /// <summary>导出当前选中绝区零账号的移动端自定义布局到指定 JSON 文件。</summary>
@@ -1016,6 +1240,8 @@ public sealed class ProfileEditorViewModel : ObservableObject
     /// <summary>最终传给游戏的命令行参数（自动注入的无边框 + 绝区零的分辨率参数 + 附加参数），便于排错。</summary>
     public string CommandLinePreview => LaunchArguments.Build(BuildLaunch(), Game.BuiltIn);
 
+    internal LaunchSettings BuildLaunchPreview() => BuildLaunch();
+
     private LaunchSettings BuildLaunch()
     {
         // 总开关开启才带分辨率 / 全屏（原神 / 星铁启动前备份并写入游戏注册表、退出后恢复；绝区零转成 Unity 命令行参数）；关闭时 null = 不修改。
@@ -1162,4 +1388,34 @@ public sealed record AutoFindChoice(GameExecutableCandidate Candidate, string? U
     public string Path => Candidate.Path;
 
     public string Source => Candidate.Source;
+}
+
+/// <summary>跨配置绝区零布局预设列表的一项（避免在 WinUI DataTemplate 内跨命名空间绑定）。</summary>
+public sealed class ZzzLayoutPresetItemViewModel : ObservableObject
+{
+    private bool _canApply;
+
+    public ZzzLayoutPresetItemViewModel(ZzzLayoutPreset preset, bool canApply)
+    {
+        Preset = preset;
+        _canApply = canApply;
+    }
+
+    public ZzzLayoutPreset Preset { get; }
+
+    public string ResolutionText => Preset.ResolutionText;
+
+    public string Detail => Preset.Detail;
+
+    public bool CanApply
+    {
+        get => _canApply;
+        set => SetProperty(ref _canApply, value);
+    }
+
+    public string ApplyAutomationName => $"应用 {ResolutionText} 布局预设到当前账号";
+
+    public string ExportAutomationName => $"导出 {ResolutionText} 布局预设";
+
+    public string DeleteAutomationName => $"删除 {ResolutionText} 布局预设";
 }

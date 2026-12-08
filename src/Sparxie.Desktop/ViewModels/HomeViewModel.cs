@@ -1,5 +1,6 @@
 using Sparxie.Infrastructure.Playtime;
 using Sparxie.Infrastructure.Processes;
+using Sparxie.Infrastructure.Zzz;
 using System.Collections.ObjectModel;
 using Sparxie.Contracts.Models;
 using Sparxie.Desktop.Services;
@@ -12,6 +13,8 @@ public sealed class HomeViewModel : ObservableObject
     private readonly DesktopDataService _data;
     private readonly LauncherService _launcher;
     private readonly PlaytimeStore _playtimeStore;
+    private readonly ZzzMobileLayoutLibrary _zzzLayoutLibrary;
+    private readonly Func<(int Width, int Height)>? _primaryDisplaySizeProvider;
     private readonly TimeProvider _timeProvider;
     private readonly IGameRegistry? _registry;
     private readonly Action<Uri>? _openUri;
@@ -56,8 +59,10 @@ public sealed class HomeViewModel : ObservableObject
         IGameRegistry? registry = null,
         Action<Uri>? openUri = null,
         Func<GameProfile, Task>? externalLaunchHandler = null,
-        Func<GameKey, bool>? runningDetector = null)
-        : this(data, launcher, playtimeStore, timeProvider, registry, openUri, externalLaunchHandler, runningDetector, backgrounds: null, enqueue: null)
+        Func<GameKey, bool>? runningDetector = null,
+        ZzzMobileLayoutLibrary? zzzLayoutLibrary = null,
+        Func<(int Width, int Height)>? primaryDisplaySizeProvider = null)
+        : this(data, launcher, playtimeStore, timeProvider, registry, openUri, externalLaunchHandler, runningDetector, backgrounds: null, enqueue: null, zzzLayoutLibrary, primaryDisplaySizeProvider)
     {
     }
 
@@ -66,7 +71,7 @@ public sealed class HomeViewModel : ObservableObject
         LauncherService launcher,
         Services.GameBackgroundService backgrounds,
         Action<Action>? enqueue = null)
-        : this(data, launcher, playtimeStore: null, timeProvider: null, registry: null, openUri: null, externalLaunchHandler: null, runningDetector: null, backgrounds, enqueue)
+        : this(data, launcher, playtimeStore: null, timeProvider: null, registry: null, openUri: null, externalLaunchHandler: null, runningDetector: null, backgrounds, enqueue, zzzLayoutLibrary: null, primaryDisplaySizeProvider: null)
     {
     }
 
@@ -80,11 +85,16 @@ public sealed class HomeViewModel : ObservableObject
         Func<GameProfile, Task>? externalLaunchHandler,
         Func<GameKey, bool>? runningDetector,
         Services.GameBackgroundService? backgrounds,
-        Action<Action>? enqueue)
+        Action<Action>? enqueue,
+        ZzzMobileLayoutLibrary? zzzLayoutLibrary,
+        Func<(int Width, int Height)>? primaryDisplaySizeProvider)
     {
         _data = data;
         _launcher = launcher;
-        _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot, "playtime.json"));
+        var dataDir = Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot;
+        _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(dataDir, "playtime.json"));
+        _zzzLayoutLibrary = zzzLayoutLibrary ?? new ZzzMobileLayoutLibrary(Path.Combine(dataDir, "zzz-layouts"));
+        _primaryDisplaySizeProvider = primaryDisplaySizeProvider;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _registry = registry ?? (openUri is null ? new CurrentUserGameRegistry() : null);
         _openUri = openUri;
@@ -1053,12 +1063,20 @@ public sealed class HomeViewModel : ObservableObject
         StatusMessage = $"正在启动 {profile.DisplayName}…";
         try
         {
+            ZzzLayoutLaunchSnapshot? zzzLayoutSnapshot = null;
+            if (profile.BuiltInGame == GameType.ZenlessZoneZero
+                && _data.Preferences.AutoSyncZzzMobileLayout
+                && !profile.DisableTouchUi)
+            {
+                zzzLayoutSnapshot = TryPrepareZzzLayout(profile);
+            }
+
             var session = await _launcher.StartAsync(profile).ConfigureAwait(true);
             StatusMessage = $"已启动 {profile.DisplayName}，会话 {session.SessionId[..Math.Min(8, session.SessionId.Length)]}";
 
             // 会话存续期间该游戏的启动按钮禁用并显示“运行中”，直到收到终态事件。
             SetGameActive(new GameKey(profile.Game), true);
-            _ = ObserveSessionAsync(session, new GameKey(profile.Game));
+            _ = ObserveSessionAsync(session, new GameKey(profile.Game), zzzLayoutSnapshot);
         }
         catch (Exception ex)
         {
@@ -1278,15 +1296,19 @@ public sealed class HomeViewModel : ObservableObject
     public static bool IsSteamWaitEvent(Sparxie.Contracts.Rpc.SessionEvent ev) =>
         ev.State == "Starting" && ev.Stage == (int)Sparxie.Contracts.Errors.StageCode.WaitSteam;
 
-    private Task ObserveSessionAsync(LauncherSession session, GameKey game) =>
-        ObserveSessionEventsAsync(session.Profile, session.SessionId, session.Events, session);
+    private Task ObserveSessionAsync(
+        LauncherSession session,
+        GameKey game,
+        ZzzLayoutLaunchSnapshot? zzzLayoutSnapshot = null) =>
+        ObserveSessionEventsAsync(session.Profile, session.SessionId, session.Events, session, zzzLayoutSnapshot);
 
-    /// <summary>消费单局会话事件流：维护按钮态、绝区零热切换、60 秒心跳计时与可选 Starward 联动。</summary>
+    /// <summary>消费单局会话事件流：维护按钮态、绝区零热切换与布局同步、60 秒心跳计时与可选 Starward 联动。</summary>
     public async Task ObserveSessionEventsAsync(
         GameProfile profile,
         string sessionId,
         IAsyncEnumerable<Sparxie.Contracts.Rpc.SessionEvent> events,
-        LauncherSession? session = null)
+        LauncherSession? session = null,
+        ZzzLayoutLaunchSnapshot? zzzLayoutSnapshot = null)
     {
         var game = new GameKey(profile.Game);
         SetGameActive(game, true);
@@ -1297,6 +1319,15 @@ public sealed class HomeViewModel : ObservableObject
             {
                 if (ev.State is "Exited" or "Failed" or "HostCrashedBeforeRunning" or "HostCrashedAfterRunning")
                 {
+                    if (ev.State == "Exited"
+                        && zzzLayoutSnapshot is not null
+                        && _data.Preferences.AutoSyncZzzMobileLayout
+                        && !profile.DisableTouchUi)
+                    {
+                        TryCaptureZzzLayout(profile, zzzLayoutSnapshot);
+                        zzzLayoutSnapshot = null;
+                    }
+
                     if (_cancelRequested.Remove(sessionId) && ev.State == "Failed")
                     {
                         StatusMessage = $"已取消启动 {profile.DisplayName}";
@@ -1463,6 +1494,42 @@ public sealed class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(ZzzLayoutModeGlyph));
         OnPropertyChanged(nameof(ZzzLayoutModeAutomationName));
         ToggleZzzLayoutModeCommand.NotifyCanExecuteChanged();
+    }
+
+    private ZzzLayoutLaunchSnapshot? TryPrepareZzzLayout(GameProfile profile)
+    {
+        try
+        {
+            var (width, height) = ZzzMobileLayoutLibrary.ResolveTargetResolution(profile, _primaryDisplaySizeProvider);
+            var snapshot = _zzzLayoutLibrary.PrepareForLaunch(profile.ExecutablePath, width, height);
+            if (snapshot.AppliedAccountCount > 0)
+            {
+                DesktopLog.Write($"绝区零启动前已按 {width}×{height} 应用布局预设 {snapshot.MatchedResolutionKey}（覆盖 {snapshot.AppliedAccountCount} 个账号）");
+            }
+
+            return snapshot;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            DesktopLog.Write("绝区零启动前自动应用移动端布局失败（已跳过，继续启动）", ex);
+            return null;
+        }
+    }
+
+    private void TryCaptureZzzLayout(GameProfile profile, ZzzLayoutLaunchSnapshot snapshot)
+    {
+        try
+        {
+            var captured = _zzzLayoutLibrary.CaptureAfterExit(profile.ExecutablePath, snapshot);
+            if (captured.Captured && captured.SavedPreset is { } saved)
+            {
+                DesktopLog.Write($"绝区零退出后已自动同步 UID {captured.SourceUid} 的移动端布局至 {saved.ResolutionKey}（首次入库={captured.FromInitialSeed}）");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            DesktopLog.Write("绝区零退出后自动同步移动端布局失败", ex);
+        }
     }
 
     private static string FormatGame(GameKey game) => GameNames.Display(game);

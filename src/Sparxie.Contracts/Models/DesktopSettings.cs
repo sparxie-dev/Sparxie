@@ -49,4 +49,7 @@ public sealed class DesktopSettings
 
     /// <summary>游戏进入运行后通过 starward://playtime 协议联动 Starward 计时；默认关闭。</summary>
     public bool EnableStarwardPlaytime { get; set; }
+
+    /// <summary>绝区零启动前按目标分辨率/比例自动应用移动端触屏布局，退出后自动保存改动（跨配置共享）；默认关闭。</summary>
+    public bool AutoSyncZzzMobileLayout { get; set; }
 }

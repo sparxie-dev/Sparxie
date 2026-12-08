@@ -4,6 +4,7 @@ using Sparxie.Contracts.Models;
 using Sparxie.Desktop.Services;
 using Sparxie.Desktop.ViewModels;
 using Sparxie.Infrastructure.Processes;
+using Sparxie.Infrastructure.Zzz;
 
 namespace Sparxie.Desktop.Views;
 
@@ -202,8 +203,110 @@ public sealed partial class ProfileManagerPage : Page
         }
     }
 
-    private void RefreshZzzAccountsClick(object sender, RoutedEventArgs e) =>
+    private void RefreshZzzAccountsClick(object sender, RoutedEventArgs e)
+    {
         Profiles?.RefreshZzzAccounts();
+        Profiles?.RefreshZzzLayoutPresets();
+    }
+
+    private void SaveZzzLayoutPresetClick(object sender, RoutedEventArgs e) =>
+        Profiles?.SaveSelectedZzzAccountToLibrary();
+
+    private async void ApplyZzzPresetClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if ((sender as FrameworkElement)?.Tag is not ZzzLayoutPreset preset
+                || Profiles is not { SelectedZzzAccount: { } account } profiles)
+            {
+                return;
+            }
+
+            if (!await ConfirmZzzOverwriteAsync(
+                title: "应用移动端布局预设？",
+                sourceDescription: $"{preset.ResolutionText} ({preset.AspectRatioLabel}) 预设",
+                keyCount: preset.Package.Layout.Count,
+                targetUid: account.Uid,
+                primaryButtonText: "应用"))
+            {
+                return;
+            }
+
+            profiles.ApplyZzzPresetToSelectedAccount(preset);
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("应用绝区零布局预设失败", ex);
+            await ShowMessageAsync("移动端自定义布局", $"应用失败：{ex.Message}");
+        }
+    }
+
+    private async void ExportZzzPresetClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if ((sender as FrameworkElement)?.Tag is not ZzzLayoutPreset preset
+                || Profiles is not { } profiles
+                || App.MainWindow is not { } window)
+            {
+                return;
+            }
+
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"zzz-mobile-layout-{preset.ResolutionKey}",
+            };
+            picker.FileTypeChoices.Add("JSON 布局文件", [".json"]);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            profiles.ExportZzzPreset(preset, file.Path);
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("导出绝区零布局预设失败", ex);
+            await ShowMessageAsync("移动端自定义布局", $"导出失败：{ex.Message}");
+        }
+    }
+
+    private async void DeleteZzzPresetClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if ((sender as FrameworkElement)?.Tag is not ZzzLayoutPreset preset
+                || Profiles is not { } profiles)
+            {
+                return;
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = DialogTheme.For(XamlRoot),
+                Title = "删除布局预设？",
+                Content = $"将删除跨配置布局库中的 {preset.ResolutionText} ({preset.AspectRatioLabel}) 预设，不会影响游戏内已有的账号配置。",
+                PrimaryButtonText = "删除",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            profiles.DeleteZzzPreset(preset);
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("删除绝区零布局预设失败", ex);
+            await ShowMessageAsync("移动端自定义布局", $"删除失败：{ex.Message}");
+        }
+    }
 
     private async void ExportZzzLayoutClick(object sender, RoutedEventArgs e)
     {
@@ -266,29 +369,15 @@ public sealed partial class ProfileManagerPage : Page
                 return;
             }
 
-            var sourceHint = string.IsNullOrEmpty(package.SourceUid)
-                ? string.Empty
-                : $"（来源 UID {package.SourceUid}）";
-            var contentText =
-                $"即将把所选布局{sourceHint}中的 {package.Layout.Count} 个移动端布局键合并覆盖到 UID {account.Uid}。\n\n" +
-                "同文件内其余账号本地数据会保持不变，覆盖前会自动在同目录生成 .sparxie.bak 备份。";
-
-            if (GameProcessDetector.IsGameRunning(GameType.ZenlessZoneZero))
-            {
-                contentText += "\n\n注意：检测到绝区零正在运行，建议先关闭游戏再覆盖，否则游戏退出时可能回写旧配置。";
-            }
-
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                RequestedTheme = DialogTheme.For(XamlRoot),
-                Title = "覆盖移动端自定义布局？",
-                Content = contentText,
-                PrimaryButtonText = "覆盖",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
-            };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            var sourceDescription = string.IsNullOrEmpty(package.SourceUid)
+                ? "所选布局"
+                : $"所选布局（来源 UID {package.SourceUid}）";
+            if (!await ConfirmZzzOverwriteAsync(
+                title: "覆盖移动端自定义布局？",
+                sourceDescription: sourceDescription,
+                keyCount: package.Layout.Count,
+                targetUid: account.Uid,
+                primaryButtonText: "覆盖"))
             {
                 return;
             }
@@ -300,6 +389,34 @@ public sealed partial class ProfileManagerPage : Page
             DesktopLog.Write("导入绝区零移动端布局失败", ex);
             await ShowMessageAsync("移动端自定义布局", $"导入失败：{ex.Message}");
         }
+    }
+
+    private async Task<bool> ConfirmZzzOverwriteAsync(
+        string title,
+        string sourceDescription,
+        int keyCount,
+        string targetUid,
+        string primaryButtonText)
+    {
+        var contentText =
+            $"即将把{sourceDescription}中的 {keyCount} 个移动端布局键合并覆盖到 UID {targetUid}。\n\n" +
+            "同文件内其余账号本地数据会保持不变，覆盖前会自动在同目录生成 .sparxie.bak 备份。";
+        if (GameProcessDetector.IsGameRunning(GameType.ZenlessZoneZero))
+        {
+            contentText += "\n\n注意：检测到绝区零正在运行，建议先关闭游戏再覆盖，否则游戏退出时可能回写旧配置。";
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = DialogTheme.For(XamlRoot),
+            Title = title,
+            Content = contentText,
+            PrimaryButtonText = primaryButtonText,
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private async Task ShowMessageAsync(string message) =>
