@@ -19,9 +19,9 @@
 
 | 项 | 值 |
 |---|---|
-| Runtime 版本 | v2.0.0 |
-| Release 资产名 | ZZZTouchRuntime-v2.0.0-win-x64.zip |
-| SHA-256 | b89f982538288b1b76fcc3319e6ef410d673da975244671abd7ae9964021a150 |
+| Runtime 版本 | v2.1.0 |
+| Release 资产名 | ZZZTouchRuntime-v2.1.0-win-x64.zip |
+| SHA-256 | 9bbf919af6b406f1434bc40d9ee2273fedad3c54262e5f65c116f617ac3e8e12 |
 | 包含文件 | ZZZTouchCore.dll、ZZZTouchRuntime.dll |
 
 ## 使用与分发边界
