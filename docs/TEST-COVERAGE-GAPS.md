@@ -1,7 +1,7 @@
 # Sparxie 测试覆盖缺口清单
 
 依据启动器核心提取计划与桌面端演进逐项审计。
-当前离线测试基线：736 通过 / 0 失败（Config 366 / Desktop 175 / Broker 94 / LauncherCore 44 / SessionHost 22 / HoyoAbi 22 / Zzz 13）。
+当前离线测试基线：883 通过 / 0 失败（Config 417 / Desktop 271 / Broker 94 / LauncherCore 44 / SessionHost 22 / HoyoAbi 22 / Zzz 13）。
 
 ## 已由离线测试覆盖
 
@@ -24,16 +24,18 @@
 - 完整脱敏诊断包敏感项审计（排除 `config.json`、`config.invalid-*`、`config.repaired-*`、`plugin-trust.json`、`recovery/`、`plugin-data/`、`diagnostics/` 与非 `.log` 文件，脱敏用户路径、盘符完整路径与 Bearer/键值对凭据）；
 - 固定 ZZZ Runtime 清单的版本、资产名、SHA-256、DLL 清单与 ZIP 发布审计；
 - ZZZ 恢复记录、配置读写、移动端布局跨 UID 导出/合并覆盖与 Runtime 清单；
-- 多源自动更新、镜像故障转移、SHA-256 校验与插件导入/信任/远程 URL 策略；
+- 多源自动更新、镜像故障转移、SHA-256 校验、社区插件市场索引拉取与多源校验下载、插件导入/信任/远程 URL 策略；
+- 自有 60 秒心跳游戏时长落盘（`PlaytimeStore`）、可选 Starward SQLite 读写联动与降级；
 - HoyoTouchCore C ABI 导出与 .NET P/Invoke 冒烟。
 
 ### WinUI 3 桌面端无头 ViewModel 与服务
 
-- `HomeViewModel`：游戏/配置偏好持久化与旧版键迁移、EXE 路径缺失/非法本地化文案、会话运行中/Steam 等待取消/外部运行进程检测与退出恢复、绝区零运行中热切换布局状态；
-- `SettingsViewModel`：关闭行为/启动后行为/主题/调试模式/更新偏好的自动保存、越界序号忽略与手动检查更新状态；
-- `AccentColorExtractor`：纯色主色提取与饱和度规整、暗图/亮图明度保留、无彩色与损坏/缺失文件回退、`WithSv` 全色相派生；
-- `GameBackgroundService`：官方背景与图标本地缓存命中/过滤、动态背景视频原子落盘、离线回退旧缓存、插件远端下载大小上限（含 `Content-Length`/流式超限与 `MaxApiBytes`）/非图片/内网跳转拦截，以及主页构造期同步加载缓存背景回归；
-- `ProfileManagerViewModel`、`PluginsViewModel`、非规范宿主机 `%TEMP%` ACL 下的目录可写探测与插件权限拒绝。
+- `HomeViewModel`：游戏/配置偏好持久化与旧版键迁移、EXE 路径缺失/非法本地化文案、会话运行中/Steam 等待取消/外部运行进程检测与退出恢复、绝区零运行中热切换布局状态、自有游戏时长心跳统计与 `sparxie://` 外部协议唤起/确认启动；
+- `SettingsViewModel`：关闭行为/启动后行为/主题/调试模式/更新偏好/`sparxie://` 协议开关/自定义背景/Starward 联动的自动保存、越界序号忽略与手动检查更新状态；
+- `SettingsPanelState` 与 `UrlProtocol`：窄窗设置抽屉宽度自适应计算、`sparxie://` URI 解析校验与 `HKCU` 注册表命令同步；
+- `AccentColorExtractor`：纯色主色提取与饱和度/明度规整、暗图/亮图可读性约束、高亮度背景判定、无彩色与损坏/缺失文件回退、`WithSv` 全色相派生；
+- `GameBackgroundService`：官方背景与图标本地缓存命中/过滤、自定义单背景（图片/视频）优先级与清除回退、动态背景视频原子落盘、离线回退旧缓存、插件远端下载大小上限（含 `Content-Length`/流式超限与 `MaxApiBytes`）/非图片/内网跳转拦截，以及主页构造期同步加载缓存背景回归；
+- `ProfileManagerViewModel`、`PluginsViewModel`、`PluginMarketViewModel`（搜索筛选、离线缓存回退、下载状态保留、运行中游戏二次校验与确认启用流）、非规范宿主机 `%TEMP%` ACL 下的目录可写探测与插件权限拒绝。
 
 ## 离线缺口
 
