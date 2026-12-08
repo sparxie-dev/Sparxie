@@ -321,6 +321,56 @@
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource GlassCard}"
+                                Visibility="{Binding IsZzz, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="移动端自定义布局" Style="{StaticResource SectionHeading}" />
+                                <TextBlock Text="导出或覆盖绝区零移动端自定义按键布局（仅替换 9 个布局键，保留同文件内其余账号本地数据，支持跨 UID / 跨设备导入；修改后重启游戏生效）。"
+                                           Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,-6,0,0" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Header="账号配置 (UID)" HorizontalAlignment="Stretch" MinHeight="48"
+                                              ItemsSource="{Binding DataContext.Profiles.ZzzAccounts, ElementName=ProfileRoot}"
+                                              SelectedItem="{Binding DataContext.Profiles.SelectedZzzAccount, ElementName=ProfileRoot, Mode=TwoWay}"
+                                              DisplayMemberPath="DisplayName"
+                                              IsEnabled="{Binding DataContext.Profiles.HasZzzAccounts, ElementName=ProfileRoot}"
+                                              PlaceholderText="未检测到账号配置文件" />
+                                    <Button Grid.Column="1" VerticalAlignment="Bottom" MinHeight="48" Padding="14,0"
+                                            Click="RefreshZzzAccountsClick"
+                                            AutomationProperties.Name="刷新账号布局列表" ToolTipService.ToolTip="刷新账号列表">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                            <TextBlock Text="刷新" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <TextBlock Text="{Binding DataContext.Profiles.ZzzLayoutHint, ElementName=ProfileRoot}"
+                                           Style="{StaticResource CaptionText}" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource SystemFillColorCautionBrush}" Margin="0,-4,0,0"
+                                           Visibility="{Binding DataContext.Profiles.HasZzzLayoutHint, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button MinHeight="40" Padding="14,0" Click="ExportZzzLayoutClick"
+                                            IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
+                                            AutomationProperties.Name="导出移动端自定义布局">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xEDE1;" FontSize="14" />
+                                            <TextBlock Text="导出布局…" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button MinHeight="40" Padding="14,0" Click="ImportZzzLayoutClick"
+                                            IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
+                                            AutomationProperties.Name="导入并覆盖移动端自定义布局">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                            <TextBlock Text="导入并覆盖…" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource GlassCard}"
                                 Visibility="{Binding HasPluginFields, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Spacing="14">
                                 <TextBlock Text="插件设置" Style="{StaticResource SectionHeading}" />

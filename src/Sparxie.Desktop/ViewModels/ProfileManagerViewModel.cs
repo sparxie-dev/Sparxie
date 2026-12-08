@@ -4,6 +4,7 @@ using Sparxie.Contracts.Models;
 using Sparxie.Desktop.Services;
 using Sparxie.Infrastructure.Plugins;
 using Sparxie.Infrastructure.Processes;
+using Sparxie.Infrastructure.Zzz;
 using Sparxie.LauncherCore;
 
 namespace Sparxie.Desktop.ViewModels;
@@ -12,6 +13,8 @@ public sealed class ProfileManagerViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
     private ProfileEditorViewModel? _selectedProfile;
+    private ZzzAccountStorageInfo? _selectedZzzAccount;
+    private string _zzzLayoutHint = string.Empty;
     private string _statusMessage = string.Empty;
     private InfoBarSeverity _statusSeverity = InfoBarSeverity.Informational;
     private bool _isRebuilding;
@@ -52,6 +55,38 @@ public sealed class ProfileManagerViewModel : ObservableObject
     }
 
     public ObservableCollection<ProfileEditorViewModel> Profiles { get; }
+
+    public ObservableCollection<ZzzAccountStorageInfo> ZzzAccounts { get; } = [];
+
+    public ZzzAccountStorageInfo? SelectedZzzAccount
+    {
+        get => _selectedZzzAccount;
+        set
+        {
+            if (SetProperty(ref _selectedZzzAccount, value))
+            {
+                OnPropertyChanged(nameof(CanManageZzzLayout));
+            }
+        }
+    }
+
+    public bool HasZzzAccounts => ZzzAccounts.Count > 0;
+
+    public bool CanManageZzzLayout => SelectedProfile?.IsZzz == true && SelectedZzzAccount is not null;
+
+    public string ZzzLayoutHint
+    {
+        get => _zzzLayoutHint;
+        private set
+        {
+            if (SetProperty(ref _zzzLayoutHint, value))
+            {
+                OnPropertyChanged(nameof(HasZzzLayoutHint));
+            }
+        }
+    }
+
+    public bool HasZzzLayoutHint => !string.IsNullOrEmpty(ZzzLayoutHint);
 
     public RelayCommand NewCommand { get; }
 
@@ -101,6 +136,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
             DeleteCommand.NotifyCanExecuteChanged();
             CopyCommand.NotifyCanExecuteChanged();
             OnPropertyChanged(nameof(HasSelection));
+            RefreshZzzAccounts();
         }
     }
 
@@ -229,6 +265,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSelection));
         DeleteCommand.NotifyCanExecuteChanged();
         CopyCommand.NotifyCanExecuteChanged();
+        RefreshZzzAccounts();
     }
 
     /// <summary>为当前游戏立即新建并保存另一套配置（如另一个服务器），随后在表单里补全。</summary>
@@ -398,6 +435,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
     {
         if (sender is not ProfileEditorViewModel editor
             || e.PropertyName is nameof(ProfileEditorViewModel.IsHoyoGame) or nameof(ProfileEditorViewModel.IsGenshin)
+                or nameof(ProfileEditorViewModel.IsZzz)
                 or nameof(ProfileEditorViewModel.PathHint) or nameof(ProfileEditorViewModel.HasPathHint)
                 or nameof(ProfileEditorViewModel.CommandLinePreview) or nameof(ProfileEditorViewModel.ResolutionControlsEnabled)
                 or nameof(ProfileEditorViewModel.PresetEnabled) or nameof(ProfileEditorViewModel.CustomEnabled)
@@ -409,6 +447,10 @@ public sealed class ProfileManagerViewModel : ObservableObject
         if (e.PropertyName == nameof(ProfileEditorViewModel.ExecutablePath))
         {
             RenameByDetectedServer(editor);
+            if (ReferenceEquals(editor, SelectedProfile) && editor.IsZzz)
+            {
+                RefreshZzzAccounts();
+            }
         }
 
         SaveEditor(editor);
@@ -471,6 +513,111 @@ public sealed class ProfileManagerViewModel : ObservableObject
         {
             ReportError(Describe(ex, "删除失败"));
             DesktopLog.Write($"删除 Profile 失败（id={editing.Id}）", ex);
+        }
+    }
+
+    /// <summary>扫描当前绝区零配置对应 LocalStorage 下的 USD_&lt;uid&gt;.bin 账号列表。</summary>
+    public void RefreshZzzAccounts()
+    {
+        var previousUid = SelectedZzzAccount?.Uid;
+        ZzzAccounts.Clear();
+        SelectedZzzAccount = null;
+
+        if (SelectedProfile is not { IsZzz: true } zzzProfile)
+        {
+            ZzzLayoutHint = string.Empty;
+        }
+        else if (string.IsNullOrWhiteSpace(zzzProfile.ExecutablePath))
+        {
+            ZzzLayoutHint = "请先设置绝区零游戏 EXE 路径以读取账号布局文件。";
+        }
+        else
+        {
+            try
+            {
+                foreach (var account in ZzzMobileLayoutService.DiscoverAccountFiles(zzzProfile.ExecutablePath))
+                {
+                    ZzzAccounts.Add(account);
+                }
+
+                SelectedZzzAccount = ZzzAccounts.FirstOrDefault(a => string.Equals(a.Uid, previousUid, StringComparison.Ordinal))
+                    ?? ZzzAccounts.FirstOrDefault();
+                ZzzLayoutHint = ZzzAccounts.Count == 0
+                    ? "未在 LocalStorage 中找到账号配置文件（USD_<uid>.bin），请先登录游戏一次。"
+                    : string.Empty;
+            }
+            catch (Exception ex)
+            {
+                ZzzLayoutHint = $"读取账号布局列表失败：{ex.Message}";
+                DesktopLog.Write("扫描绝区零账号布局文件失败", ex);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasZzzAccounts));
+        OnPropertyChanged(nameof(CanManageZzzLayout));
+    }
+
+    /// <summary>导出当前选中绝区零账号的移动端自定义布局到指定 JSON 文件。</summary>
+    public bool ExportSelectedZzzLayout(string outputJsonPath)
+    {
+        if (SelectedZzzAccount is not { } account)
+        {
+            ReportError("请先选择要导出的绝区零账号。");
+            return false;
+        }
+
+        try
+        {
+            var exported = ZzzMobileLayoutService.ExportLayoutToFile(account.FilePath, outputJsonPath);
+            ReportSuccess($"已导出 UID {account.Uid} 的移动端自定义布局（共 {exported.Layout.Count} 个布局键）", TimeSpan.FromSeconds(5));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportError($"导出移动端布局失败：{ex.Message}");
+            DesktopLog.Write($"导出绝区零移动端布局失败（uid={account.Uid}）", ex);
+            return false;
+        }
+    }
+
+    /// <summary>解析并校验待导入的移动端布局 JSON 文件；失败时在状态栏提示并返回 null。</summary>
+    public ZzzMobileLayoutPackage? PreviewImportZzzLayout(string inputJsonPath)
+    {
+        try
+        {
+            return ZzzMobileLayoutService.LoadLayoutPackage(inputJsonPath);
+        }
+        catch (Exception ex)
+        {
+            ReportError($"读取布局文件失败：{ex.Message}");
+            DesktopLog.Write("读取绝区零移动端布局文件失败", ex);
+            return null;
+        }
+    }
+
+    /// <summary>将已校验的移动端布局包合并覆盖到当前选中绝区零账号的 USD_&lt;uid&gt;.bin。</summary>
+    public bool ApplyImportedZzzLayout(ZzzMobileLayoutPackage package)
+    {
+        if (SelectedZzzAccount is not { } account)
+        {
+            ReportError("请先选择要覆盖的绝区零账号。");
+            return false;
+        }
+
+        try
+        {
+            var result = ZzzMobileLayoutService.ApplyLayoutPackage(account.FilePath, package, createBackup: true);
+            RefreshZzzAccounts();
+            ReportSuccess(
+                $"已覆盖 UID {result.TargetUid} 的移动端布局（替换 {result.ReplacedKeys.Count} 项，保留其余 {result.PreservedOtherKeyCount} 项账号数据），重启游戏生效",
+                TimeSpan.FromSeconds(6));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportError($"覆盖移动端布局失败：{ex.Message}");
+            DesktopLog.Write($"覆盖绝区零移动端布局失败（uid={account.Uid}）", ex);
+            return false;
         }
     }
 
@@ -617,6 +764,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
             OnPropertyChanged(nameof(PathHint));
             OnPropertyChanged(nameof(HasPathHint));
             OnPropertyChanged(nameof(IsGenshin));
+            OnPropertyChanged(nameof(IsZzz));
             OnPropertyChanged(nameof(CommandLinePreview));
             RebuildPluginFields(null); // 换了游戏：旧游戏的设置不适用，按新游戏的 schema 重建（默认值）
         }
@@ -872,6 +1020,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
 
     public bool IsHoyoGame => Game.BuiltIn is { } game && game != GameType.ZenlessZoneZero;
     public bool IsGenshin => Game.BuiltIn == GameType.Genshin;
+    public bool IsZzz => Game.BuiltIn == GameType.ZenlessZoneZero;
 
     /// <summary>新建编辑项。ID 与名称预填可用默认值，立即保存即可用。</summary>
     public static ProfileEditorViewModel New(IEnumerable<string> existingIds, GameKey game, IEnumerable<string>? existingNames = null)

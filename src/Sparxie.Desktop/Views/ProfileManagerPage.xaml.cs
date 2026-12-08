@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Sparxie.Contracts.Models;
 using Sparxie.Desktop.Services;
 using Sparxie.Desktop.ViewModels;
 using Sparxie.Infrastructure.Processes;
@@ -197,21 +198,123 @@ public sealed partial class ProfileManagerPage : Page
         }
     }
 
-    private async Task ShowMessageAsync(string message)
+    private void RefreshZzzAccountsClick(object sender, RoutedEventArgs e) =>
+        Profiles?.RefreshZzzAccounts();
+
+    private async void ExportZzzLayoutClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Profiles is not { SelectedZzzAccount: { } account } profiles
+                || App.MainWindow is not { } window)
+            {
+                return;
+            }
+
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"zzz-mobile-layout-{account.Uid}",
+            };
+            picker.FileTypeChoices.Add("JSON 布局文件", [".json"]);
+
+            var file = await picker.PickSaveFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            profiles.ExportSelectedZzzLayout(file.Path);
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("导出绝区零移动端布局失败", ex);
+            await ShowMessageAsync("移动端自定义布局", $"导出失败：{ex.Message}");
+        }
+    }
+
+    private async void ImportZzzLayoutClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Profiles is not { SelectedZzzAccount: { } account } profiles
+                || App.MainWindow is not { } window)
+            {
+                return;
+            }
+
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                ViewMode = Microsoft.Windows.Storage.Pickers.PickerViewMode.List,
+            };
+            picker.FileTypeFilter.Add(".json");
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            var package = profiles.PreviewImportZzzLayout(file.Path);
+            if (package is null)
+            {
+                return;
+            }
+
+            var sourceHint = string.IsNullOrEmpty(package.SourceUid)
+                ? string.Empty
+                : $"（来源 UID {package.SourceUid}）";
+            var contentText =
+                $"即将把所选布局{sourceHint}中的 {package.Layout.Count} 个移动端布局键合并覆盖到 UID {account.Uid}。\n\n" +
+                "同文件内其余账号本地数据会保持不变，覆盖前会自动在同目录生成 .sparxie.bak 备份。";
+
+            if (GameProcessDetector.IsGameRunning(GameType.ZenlessZoneZero))
+            {
+                contentText += "\n\n注意：检测到绝区零正在运行，建议先关闭游戏再覆盖，否则游戏退出时可能回写旧配置。";
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "覆盖移动端自定义布局？",
+                Content = contentText,
+                PrimaryButtonText = "覆盖",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            profiles.ApplyImportedZzzLayout(package);
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("导入绝区零移动端布局失败", ex);
+            await ShowMessageAsync("移动端自定义布局", $"导入失败：{ex.Message}");
+        }
+    }
+
+    private async Task ShowMessageAsync(string message) =>
+        await ShowMessageAsync("游戏 EXE", message);
+
+    private async Task ShowMessageAsync(string title, string message)
     {
         try
         {
             await new ContentDialog
             {
                 XamlRoot = XamlRoot,
-                Title = "游戏 EXE",
+                Title = title,
                 Content = message,
                 CloseButtonText = "知道了",
             }.ShowAsync();
         }
         catch (Exception ex)
         {
-            DesktopLog.Write("显示 EXE 提示对话框失败", ex);
+            DesktopLog.Write("显示提示对话框失败", ex);
         }
     }
 }

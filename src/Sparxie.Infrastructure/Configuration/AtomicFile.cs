@@ -14,17 +14,25 @@ public static class AtomicFile
     }
 
     /// <summary>原子替换：临时文件写入并刷盘后移动到目标路径。</summary>
-    public static void WriteAllTextAtomic(string targetPath, string content)
+    public static void WriteAllTextAtomic(string targetPath, string content) =>
+        WriteAllBytesAtomic(targetPath, Encoding.UTF8.GetBytes(content));
+
+    /// <summary>原子替换二进制内容：临时文件写入并刷盘后移动到目标路径。</summary>
+    public static void WriteAllBytesAtomic(string targetPath, ReadOnlySpan<byte> bytes)
     {
         var dir = Path.GetDirectoryName(targetPath)!;
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
         var tmp = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.tmp-{Guid.NewGuid():N}");
 
         try
         {
             using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                var bytes = Encoding.UTF8.GetBytes(content);
-                fs.Write(bytes, 0, bytes.Length);
+                fs.Write(bytes);
                 fs.Flush(flushToDisk: true);
             }
 
