@@ -48,11 +48,13 @@ public partial class App : Application
 
         GameDirectory.Reload(); // 先读出已确认的插件游戏，主页和 Profile 校验才认识它们
         var launcher = new LauncherService();
+        var homeViewModel = new HomeViewModel(data, launcher);
+        var updateCoordinator = new UpdateCoordinator(data, () => homeViewModel.HasAnyActiveGame);
         var settingsPanel = new SettingsPanelState();
         var viewModel = new MainWindowViewModel(
-            new HomeViewModel(data, launcher),
+            homeViewModel,
             new ProfileManagerViewModel(data),
-            new SettingsViewModel(data),
+            new SettingsViewModel(data, updateCoordinator),
             settingsPanel);
         if (LaunchErrorInfo.FromConfigChanges(data.LoadChanges) is { } configProblem)
         {
@@ -68,7 +70,7 @@ public partial class App : Application
                 AppPaths.DataRoot));
         }
 
-        var window = new MainWindow(viewModel, launcher);
+        var window = new MainWindow(viewModel, launcher, updateCoordinator);
         _window = window;
         MainWindow = window;
         window.Activate();

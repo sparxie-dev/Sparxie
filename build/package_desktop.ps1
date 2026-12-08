@@ -15,7 +15,8 @@ param(
     [Parameter(Mandatory = $true)] [string]$Version,
     [Parameter(Mandatory = $true)] [string]$RuntimeDirectory,
     [Parameter(Mandatory = $true)] [string]$OutputDirectory,
-    [string]$HoyoTouchCore = ''
+    [string]$HoyoTouchCore = '',
+    [string]$HpatchzPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,13 @@ foreach ($project in 'Sparxie.SessionHost', 'Sparxie.Broker', 'Sparxie.Desktop')
 
 Copy-Item $HoyoTouchCore (Join-Path $app 'HoyoTouchCore.dll') -Force
 foreach ($f in 'ZZZTouchCore.dll', 'ZZZTouchRuntime.dll') { Copy-Item (Join-Path $RuntimeDirectory $f) $app -Force }
+if (-not $HpatchzPath) {
+    $defaultHpatchz = Join-Path $repo 'runtime/hdiffpatch/hpatchz.exe'
+    if (Test-Path $defaultHpatchz) { $HpatchzPath = $defaultHpatchz }
+}
+if ($HpatchzPath -and (Test-Path $HpatchzPath)) {
+    Copy-Item $HpatchzPath (Join-Path $app 'hpatchz.exe') -Force
+}
 
 $notices = @(
     @((Join-Path $repo 'LICENSE'), 'LICENSE'),

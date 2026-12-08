@@ -22,4 +22,19 @@ public sealed class DesktopSettings
 
     /// <summary>已经提示过“首次启动会注入游戏”的插件（键为 id:module.dll 哈希）；插件文件变化后会再提示一次。</summary>
     public List<string> AcknowledgedPluginLaunches { get; set; } = new();
+
+    /// <summary>启动时后台静默检查更新；默认开启。</summary>
+    public bool AutoCheckUpdate { get; set; } = true;
+
+    /// <summary>更新渠道：Stable 稳定版（缺省）/ Preview 预览版。</summary>
+    public string? UpdateChannel { get; set; }
+
+    /// <summary>更新源偏好：Auto 自动（缺省）/ Website 官网 / JsDelivr / GitHub。</summary>
+    public string? UpdateSource { get; set; }
+
+    /// <summary>用户选择忽略的版本号，自动检查时跳过（手动检查仍会提示）。</summary>
+    public string? IgnoredUpdateVersion { get; set; }
+
+    /// <summary>更新完成后自动重启；默认关闭。</summary>
+    public bool AutoRestartAfterUpdate { get; set; }
 }

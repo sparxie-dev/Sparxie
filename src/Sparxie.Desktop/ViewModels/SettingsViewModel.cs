@@ -4,6 +4,7 @@ using Sparxie.Desktop.Services;
 using Sparxie.Infrastructure.Configuration;
 using Sparxie.Infrastructure.Diagnostics;
 using Sparxie.Infrastructure.Plugins;
+using Sparxie.Infrastructure.Update;
 
 namespace Sparxie.Desktop.ViewModels;
 
@@ -11,22 +12,33 @@ namespace Sparxie.Desktop.ViewModels;
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
+    private readonly UpdateCoordinator _updateCoordinator;
     private int _closeBehaviorIndex;
     private int _afterLaunchIndex;
     private bool _debugMode;
+    private bool _autoCheckUpdate;
+    private int _updateChannelIndex;
+    private int _updateSourceIndex;
+    private bool _isCheckingUpdate;
+    private string _updateStatusText = string.Empty;
     private bool _loading;
     private string _toolMessage = string.Empty;
 
-    public SettingsViewModel(DesktopDataService data)
+    public SettingsViewModel(DesktopDataService data, UpdateCoordinator? updateCoordinator = null)
     {
         _data = data;
+        _updateCoordinator = updateCoordinator ?? new UpdateCoordinator(data);
         _closeBehaviorIndex = (int)data.Preferences.ResolveCloseBehavior();
         _afterLaunchIndex = data.Preferences.ResolveAfterLaunch() == AfterLaunchBehavior.Minimize ? 1 : 0;
         _debugMode = data.Preferences.DebugMode;
+        _autoCheckUpdate = _updateCoordinator.AutoCheckUpdate;
+        _updateChannelIndex = _updateCoordinator.CurrentChannel == UpdateChannel.Preview ? 1 : 0;
+        _updateSourceIndex = (int)_updateCoordinator.CurrentSource;
         OpenDataFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.DataRoot));
         OpenLogsFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.LogsDirectory));
         OpenInstallFolderCommand = new RelayCommand(() => OpenFolder(AppContext.BaseDirectory));
         ExportDiagnosticsCommand = new RelayCommand(ExportDiagnostics);
+        CheckUpdateCommand = new AsyncRelayCommand(CheckUpdateManualAsync, () => !IsCheckingUpdate);
         Plugins = new PluginsViewModel(
             new PluginCatalog(CombinedGameCatalog.PluginsDirectory, new PluginTrustStore(CombinedGameCatalog.TrustFilePath)),
             new PluginTrustStore(CombinedGameCatalog.TrustFilePath),
@@ -36,6 +48,9 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>设置保存成功后触发，让主页、托盘等依赖偏好的部分刷新。</summary>
     public event Action? Saved;
+
+    /// <summary>手动检查更新发现新版本时触发，由主窗口弹出 UpdateWindow。</summary>
+    public event Action<UpdateCheckResult>? UpdateFound;
 
     /// <summary>第三方游戏插件管理（读 plugin.json，不加载插件代码）。</summary>
     public PluginsViewModel Plugins { get; }
@@ -47,6 +62,8 @@ public sealed class SettingsViewModel : ObservableObject
     public RelayCommand OpenInstallFolderCommand { get; }
 
     public RelayCommand ExportDiagnosticsCommand { get; }
+
+    public AsyncRelayCommand CheckUpdateCommand { get; }
 
     /// <summary>0 = 询问，1 = 最小化到托盘，2 = 直接退出（与 <see cref="CloseBehavior"/> 一一对应）。</summary>
     public int CloseBehaviorIndex
@@ -103,6 +120,108 @@ public sealed class SettingsViewModel : ObservableObject
     public string VersionText { get; } = "版本 " + (
         typeof(SettingsViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?.Split('+')[0] ?? "未知");
+
+    public bool AutoCheckUpdate
+    {
+        get => _autoCheckUpdate;
+        set
+        {
+            if (SetProperty(ref _autoCheckUpdate, value))
+            {
+                _updateCoordinator.AutoCheckUpdate = value;
+            }
+        }
+    }
+
+    /// <summary>0 = 稳定版，1 = 预览版。</summary>
+    public int UpdateChannelIndex
+    {
+        get => _updateChannelIndex;
+        set
+        {
+            if (value < 0 || value > 1) return;
+            if (SetProperty(ref _updateChannelIndex, value))
+            {
+                _updateCoordinator.SetChannel(value == 1 ? UpdateChannel.Preview : UpdateChannel.Stable);
+            }
+        }
+    }
+
+    /// <summary>0 = 自动，1 = 官网，2 = jsDelivr，3 = GitHub。</summary>
+    public int UpdateSourceIndex
+    {
+        get => _updateSourceIndex;
+        set
+        {
+            if (value < 0 || value > 3) return;
+            if (SetProperty(ref _updateSourceIndex, value))
+            {
+                _updateCoordinator.SetSource((UpdateSourcePreference)value);
+            }
+        }
+    }
+
+    public bool IsCheckingUpdate
+    {
+        get => _isCheckingUpdate;
+        private set
+        {
+            if (SetProperty(ref _isCheckingUpdate, value))
+            {
+                CheckUpdateCommand.NotifyCanExecuteChanged();
+            }
+        }
+    }
+
+    public string UpdateStatusText
+    {
+        get => _updateStatusText;
+        private set
+        {
+            if (SetProperty(ref _updateStatusText, value))
+            {
+                OnPropertyChanged(nameof(HasUpdateStatus));
+            }
+        }
+    }
+
+    public bool HasUpdateStatus => UpdateStatusText.Length > 0;
+
+    private async Task CheckUpdateManualAsync()
+    {
+        IsCheckingUpdate = true;
+        UpdateStatusText = "正在检查更新…";
+        try
+        {
+            var result = await _updateCoordinator.CheckForUpdateAsync(isManual: true).ConfigureAwait(true);
+            if (result is null)
+            {
+                UpdateStatusText = string.Empty;
+                return;
+            }
+
+            if (result.IsUpdateAvailable)
+            {
+                UpdateStatusText = $"发现新版本 {result.Manifest.Version}";
+                UpdateFound?.Invoke(result);
+            }
+            else
+            {
+                UpdateStatusText = $"已是最新版本（{_updateCoordinator.CurrentVersion}）";
+            }
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("手动检查更新失败", ex);
+            UpdateStatusText = ex is AggregateException
+                ? "检查更新失败：所有更新源均不可用，请检查网络。"
+                : $"检查更新失败：{ex.Message}";
+        }
+        finally
+        {
+            IsCheckingUpdate = false;
+        }
+    }
 
     /// <summary>打开目录 / 导出诊断包的结果提示（成功给出位置，失败给出原因）。</summary>
     public string ToolMessage

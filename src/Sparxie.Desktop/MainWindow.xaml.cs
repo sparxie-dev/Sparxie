@@ -10,6 +10,8 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Sparxie.Contracts.Models;
 using Sparxie.Desktop.Services;
 using Sparxie.Desktop.ViewModels;
+using Sparxie.Desktop.Views;
+using Sparxie.Infrastructure.Update;
 using WinRT.Interop;
 
 namespace Sparxie.Desktop;
@@ -18,12 +20,15 @@ public sealed partial class MainWindow : Window
 {
     private readonly LauncherService _launcher;
     private readonly MainWindowViewModel _viewModel;
+    private readonly UpdateCoordinator? _updateCoordinator;
+    private UpdateWindow? _updateWindow;
 
-    public MainWindow(MainWindowViewModel viewModel, LauncherService launcher)
+    public MainWindow(MainWindowViewModel viewModel, LauncherService launcher, UpdateCoordinator? updateCoordinator = null)
     {
         InitializeComponent();
         _launcher = launcher;
         _viewModel = viewModel;
+        _updateCoordinator = updateCoordinator;
         if (Content is FrameworkElement root)
         {
             root.DataContext = viewModel;
@@ -42,6 +47,7 @@ public sealed partial class MainWindow : Window
         };
         VisibilityChanged += (_, _) => UpdateWindowHidden();
         _viewModel.Settings.Saved += ApplyCloseBehavior;
+        _viewModel.Settings.UpdateFound += OpenUpdateWindow;
         ApplyCloseBehavior();
         Activated += OnFirstActivated;
 
@@ -60,6 +66,51 @@ public sealed partial class MainWindow : Window
             UpdateWindowVideo();
         }
         _ = LoadGameIconsAsync();
+        _ = RunStartupUpdateCheckAsync();
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        if (_updateCoordinator is null || !_updateCoordinator.AutoCheckUpdate)
+        {
+            return;
+        }
+
+        try
+        {
+            // 启动后延迟 4 秒后台静默检查，不阻塞首屏渲染。
+            await Task.Delay(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+            var result = await _updateCoordinator.CheckForUpdateAsync(isManual: false).ConfigureAwait(false);
+            if (result is { IsUpdateAvailable: true })
+            {
+                DispatcherQueue.TryEnqueue(() => OpenUpdateWindow(result));
+            }
+        }
+        catch (Exception ex)
+        {
+            // 静默检查失败只记录日志，不弹窗打扰用户。
+            DesktopLog.Write("启动静默检查更新失败", ex);
+        }
+    }
+
+    private void OpenUpdateWindow(UpdateCheckResult result)
+    {
+        if (_updateCoordinator is null)
+        {
+            return;
+        }
+
+        if (_updateWindow is not null)
+        {
+            _updateWindow.Activate();
+            return;
+        }
+
+        var vm = new UpdateViewModel(_updateCoordinator, result, result.MergedChangelogMarkdown);
+        var window = new UpdateWindow(vm);
+        window.Closed += (_, _) => _updateWindow = null;
+        _updateWindow = window;
+        window.Activate();
     }
 
     /// <summary>首次启动注入类插件游戏前的提示：默认按钮是“取消”。</summary>
