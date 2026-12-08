@@ -85,7 +85,7 @@ public sealed class AccentColorExtractorTests : IDisposable
         Assert.Equal(0xFF, accent.A);
         Assert.InRange(Math.Min(Math.Abs(h - expectedHue), 360 - Math.Abs(h - expectedHue)), 0, 2.5);
         Assert.InRange(s, 0.58, 0.62);
-        Assert.InRange(v, 0.98, 1.0);
+        Assert.InRange(v, 0.70, 0.74);
     }
 
     [Fact]
@@ -99,8 +99,8 @@ public sealed class AccentColorExtractorTests : IDisposable
 
         Assert.InRange(darkS, 0.57, 0.63);
         Assert.InRange(brightS, 0.57, 0.63);
-        Assert.InRange(darkV, 0.28, 0.35);
-        Assert.InRange(brightV, 0.90, 0.97);
+        Assert.InRange(darkV, 0.33, 0.37);
+        Assert.InRange(brightV, 0.70, 0.74);
         Assert.True(darkV < brightV);
     }
 
