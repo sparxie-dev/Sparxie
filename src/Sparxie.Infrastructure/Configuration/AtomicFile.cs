@@ -21,11 +21,6 @@ public static class AtomicFile
     public static void WriteAllBytesAtomic(string targetPath, ReadOnlySpan<byte> bytes)
     {
         var dir = Path.GetDirectoryName(targetPath)!;
-        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
         var tmp = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.tmp-{Guid.NewGuid():N}");
 
         try

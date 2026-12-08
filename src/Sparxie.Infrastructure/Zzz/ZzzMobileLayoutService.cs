@@ -90,6 +90,11 @@ public static class ZzzMobileLayoutService
         }
 
         doc["layout"] = layout.DeepClone();
+        if (Path.GetDirectoryName(outputJsonPath) is { Length: > 0 } outputDir)
+        {
+            Directory.CreateDirectory(outputDir);
+        }
+
         AtomicFile.WriteAllTextAtomic(outputJsonPath, doc.ToJsonString(PrettyExportOptions));
 
         return new ZzzMobileLayoutPackage(
