@@ -147,7 +147,7 @@ internal static class PluginConfirmDialog
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
             });
-            var copy = new Button { Content = "复制", MinHeight = 32, Padding = new Thickness(10, 0, 10, 0) };
+            var copy = new Button { Content = "复制", MinWidth = 44, MinHeight = 36, Padding = new Thickness(10, 0, 10, 0) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copy, $"复制{label}");
             copy.Click += (_, _) =>
             {

@@ -26,6 +26,8 @@ public sealed partial class PluginMarketPage : Page
         DataContextChanged += OnDataContextChanged;
     }
 
+    public void FocusInitialControl() => BackButton.Focus(FocusState.Programmatic);
+
     private PluginMarketViewModel? Market => (DataContext as MainWindowViewModel)?.PluginMarket;
 
     private void OnDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)

@@ -267,6 +267,45 @@ public sealed class PluginRegistryTests : IDisposable
     }
 
     [Fact]
+    public async Task 下载期间游戏启动_提交前二次检查拦截并清理暂存()
+    {
+        // 先安装 v1.0.0 到本地目录
+        var oldDir = Path.Combine(PluginsRoot, "ext.acme.running");
+        Directory.CreateDirectory(oldDir);
+        File.WriteAllText(Path.Combine(oldDir, "plugin.json"),
+            """{ "id": "ext.acme.running", "displayName": "运行中插件", "abiMajor": 1, "exeNames": ["TargetGame.exe"], "caps": [], "version": "1.0.0" }""");
+        File.WriteAllText(Path.Combine(oldDir, "module.dll"), "old-dll");
+
+        var pkgV2 = BuildPluginPackage("ext.acme.running", "1.1.0", "运行中插件", "new-dll");
+        var entry = CreateEntry("ext.acme.running", pkgV2);
+
+        // 模拟：发起下载时游戏未运行，但下载完成后提交前游戏已启动
+        var gameRunning = false;
+        var client = CreateClient(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("mirrors.json", StringComparison.Ordinal))
+            {
+                return JsonResponse(JsonSerializer.Serialize(new UpdateMirrorsManifest
+                {
+                    Mirrors = [new UpdateMirrorInfo { Id = "direct", Name = "GitHub", Prefix = string.Empty, Priority = 1 }],
+                }));
+            }
+
+            gameRunning = true; // 下载过程中游戏被拉起
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(pkgV2.ZipBytes) };
+        }, _ => gameRunning);
+
+        var result = await client.DownloadAndInstallAsync(entry, PluginsRoot, StagingRoot);
+
+        Assert.False(result.Success);
+        Assert.Equal(PluginMarketInstallFailure.Locked, result.Failure);
+        Assert.Contains("正在运行", result.Message);
+        Assert.Equal("old-dll", File.ReadAllText(Path.Combine(oldDir, "module.dll")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(StagingRoot));
+    }
+
+    [Fact]
     public void 状态比较_覆盖未安装_已安装_可更新_需要新版本Sparxie并透出本地可用性()
     {
         var pkg = BuildPluginPackage("ext.acme.status", "1.1.0", "状态插件");
@@ -308,7 +347,9 @@ public sealed class PluginRegistryTests : IDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    private PluginRegistryClient CreateClient(Func<HttpRequestMessage, HttpResponseMessage> responder)
+    private PluginRegistryClient CreateClient(
+        Func<HttpRequestMessage, HttpResponseMessage> responder,
+        Func<IReadOnlyList<string>, bool>? isAnyProcessRunning = null)
     {
         var http = new HttpClient(new FakeHttpHandler(responder));
         var indexClient = new MultiSourceUpdateClient(
@@ -327,7 +368,7 @@ public sealed class PluginRegistryTests : IDisposable
                 [UpdateSourcePreference.JsDelivr] = "https://cdn.test/update/v1/",
                 [UpdateSourcePreference.GitHub] = "https://raw.test/update/v1/",
             });
-        return new PluginRegistryClient(_root, http, indexClient, mirrorClient, new PackageDownloader(http));
+        return new PluginRegistryClient(_root, http, indexClient, mirrorClient, new PackageDownloader(http), isAnyProcessRunning: isAnyProcessRunning);
     }
 
     private static PluginRegistryEntry CreateEntry(string id, BuiltPackage pkg) => new()

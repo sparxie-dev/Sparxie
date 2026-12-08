@@ -170,6 +170,111 @@ public sealed class PluginMarketViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task 打开市场后游戏启动_实时重检拦截更新不发起下载()
+    {
+        // 本地已安装 v1.0.0，加载市场时游戏尚未运行
+        var existingDir = Path.Combine(PluginsRoot, "ext.acme.live");
+        Directory.CreateDirectory(existingDir);
+        File.WriteAllText(Path.Combine(existingDir, "plugin.json"),
+            """{ "id": "ext.acme.live", "displayName": "实时拦截", "abiMajor": 1, "exeNames": ["LiveGame.exe"], "caps": [], "version": "1.0.0" }""");
+        File.WriteAllText(Path.Combine(existingDir, "module.dll"), "old-dll");
+
+        var pkgV2 = BuildPackage("ext.acme.live", "1.1.0", "实时拦截", "new-dll");
+        var entryV2 = CreateEntry("ext.acme.live", "实时拦截", "Live", "acme", pkgV2);
+        var index = new PluginRegistryIndex { SchemaVersion = 1, Plugins = [entryV2] };
+
+        var gameRunning = false;
+        var downloadHit = false;
+        var mirrorsJson = JsonSerializer.Serialize(new UpdateMirrorsManifest
+        {
+            Mirrors = [new UpdateMirrorInfo { Id = "direct", Name = "GitHub", Prefix = string.Empty, Priority = 1 }],
+        });
+        var http = new HttpClient(new AsyncFakeHttpHandler((req, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("index.json", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonResponse(JsonSerializer.Serialize(index, CamelCaseJson)));
+            }
+
+            if (url.EndsWith("mirrors.json", StringComparison.Ordinal))
+            {
+                return Task.FromResult(JsonResponse(mirrorsJson));
+            }
+
+            downloadHit = true;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(pkgV2.ZipBytes) });
+        }));
+
+        var (vm, _, _) = BuildMarket(http, _ => gameRunning);
+        await vm.LoadAsync();
+        var item = Assert.Single(vm.FilteredItems);
+        Assert.False(item.IsGameRunning); // 加载时快照为 false
+
+        // 打开市场后游戏才启动：点击更新必须实时重检并拦截
+        gameRunning = true;
+        await vm.InstallOrUpdateAsync(item);
+
+        Assert.False(downloadHit);
+        Assert.True(item.HasError);
+        Assert.Contains("正在运行", item.Error);
+        Assert.Equal("old-dll", File.ReadAllText(Path.Combine(existingDir, "module.dll")));
+    }
+
+    [Fact]
+    public async Task 下载期间后台刷新重建列表_保持下载态且新条目可取消下载()
+    {
+        var pkg = BuildPackage("ext.acme.slow", "1.0.0", "慢速下载");
+        var entry = CreateEntry("ext.acme.slow", "慢速下载", "Slow", "acme", pkg);
+        var index = new PluginRegistryIndex { SchemaVersion = 1, Plugins = [entry] };
+        var mirrorsJson = JsonSerializer.Serialize(new UpdateMirrorsManifest
+        {
+            Mirrors = [new UpdateMirrorInfo { Id = "direct", Name = "GitHub", Prefix = string.Empty, Priority = 1 }],
+        });
+
+        var downloadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var http = new HttpClient(new AsyncFakeHttpHandler(async (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.EndsWith("index.json", StringComparison.Ordinal))
+            {
+                return JsonResponse(JsonSerializer.Serialize(index, CamelCaseJson));
+            }
+
+            if (url.EndsWith("mirrors.json", StringComparison.Ordinal))
+            {
+                return JsonResponse(mirrorsJson);
+            }
+
+            downloadStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+
+        var (vm, _, _) = BuildMarket(http);
+        await vm.LoadAsync();
+        var originalItem = Assert.Single(vm.FilteredItems);
+
+        // 启动安装并等待进入下载阶段
+        var installTask = vm.InstallOrUpdateAsync(originalItem);
+        await downloadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(originalItem.IsBusy);
+
+        // 下载过程中触发刷新，重建条目实例
+        await vm.LoadAsync(forceRefresh: true);
+        var rebuiltItem = Assert.Single(vm.FilteredItems);
+        Assert.NotSame(originalItem, rebuiltItem);
+        Assert.True(rebuiltItem.IsBusy);
+        Assert.True(rebuiltItem.CancelInstallCommand.CanExecute(null));
+
+        // 通过重建后的新条目取消下载，安装任务立即收尾且新条目退出忙碌态
+        rebuiltItem.CancelInstallCommand.Execute(null);
+        await installTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(rebuiltItem.IsBusy);
+        Assert.False(rebuiltItem.HasError);
+    }
+
+    [Fact]
     public async Task 离线缓存回退_有缓存时展示警告而不报错()
     {
         var pkg = BuildPackage("ext.acme.cache", "1.0.0", "缓存测试");
@@ -302,7 +407,9 @@ public sealed class PluginMarketViewModelTests : IDisposable
         return BuildMarket(http);
     }
 
-    private (PluginMarketViewModel Market, PluginsViewModel Plugins, PluginTrustStore Trust) BuildMarket(HttpClient http)
+    private (PluginMarketViewModel Market, PluginsViewModel Plugins, PluginTrustStore Trust) BuildMarket(
+        HttpClient http,
+        Func<IReadOnlyList<string>, bool>? isAnyProcessRunning = null)
     {
         var trust = new PluginTrustStore(TrustPath);
         var catalog = new PluginCatalog(PluginsRoot, trust);
@@ -319,8 +426,8 @@ public sealed class PluginMarketViewModelTests : IDisposable
             {
                 [UpdateSourcePreference.Website] = "https://site.test/update/v1/",
             });
-        var registry = new PluginRegistryClient(_root, http, indexClient, mirrorClient, new PackageDownloader(http));
-        var market = new PluginMarketViewModel(registry, catalog, plugins, _root);
+        var registry = new PluginRegistryClient(_root, http, indexClient, mirrorClient, new PackageDownloader(http), isAnyProcessRunning: isAnyProcessRunning);
+        var market = new PluginMarketViewModel(registry, catalog, plugins, _root, isAnyProcessRunning: isAnyProcessRunning);
         return (market, plugins, trust);
     }
 
@@ -382,5 +489,11 @@ public sealed class PluginMarketViewModelTests : IDisposable
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(responder(request));
+    }
+
+    private sealed class AsyncFakeHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
     }
 }

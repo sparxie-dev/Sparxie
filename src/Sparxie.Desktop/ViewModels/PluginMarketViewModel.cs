@@ -81,7 +81,7 @@ public sealed class PluginMarketItemViewModel : ObservableObject
         (StatusText, StatusGlyph, StatusLevel) = ResolveBadge(MarketStatus, local);
         LocalStatusNote = ResolveLocalStatusNote(MarketStatus, local);
 
-        IsGameRunning = local?.Manifest is { } manifest && GameProcessDetector.IsAnyRunning(manifest.ExeNames);
+        IsGameRunning = local?.Manifest is { } manifest && owner.IsAnyProcessRunning(manifest.ExeNames);
         BlockReason = IsGameRunning ? "游戏正在运行，请先退出游戏" : null;
         HasPendingBackup = local is not null && owner.HasPendingRegistryBackup(Id);
 
@@ -480,6 +480,7 @@ public sealed class PluginMarketViewModel : ObservableObject
     private readonly PluginsViewModel _plugins;
     private readonly string _dataRoot;
     private readonly Func<UpdateSourcePreference> _getSourcePreference;
+    private readonly Func<IReadOnlyList<string>, bool> _isAnyProcessRunning;
     private readonly Microsoft.UI.Dispatching.DispatcherQueue? _dispatcher;
     private readonly Dictionary<string, (string? Notice, string? Error)> _itemFeedback = new(StringComparer.Ordinal);
 
@@ -499,19 +500,24 @@ public sealed class PluginMarketViewModel : ObservableObject
     private int _installedCount;
     private CancellationTokenSource? _activeInstallCts;
     private string? _activeInstallId;
+    private double _activeInstallPercent;
+    private bool _activeInstallIndeterminate;
+    private string _activeInstallText = string.Empty;
 
     public PluginMarketViewModel(
         PluginRegistryClient registry,
         PluginCatalog catalog,
         PluginsViewModel plugins,
         string dataRoot,
-        Func<UpdateSourcePreference>? getSourcePreference = null)
+        Func<UpdateSourcePreference>? getSourcePreference = null,
+        Func<IReadOnlyList<string>, bool>? isAnyProcessRunning = null)
     {
         _registry = registry;
         _catalog = catalog;
         _plugins = plugins;
         _dataRoot = dataRoot;
         _getSourcePreference = getSourcePreference ?? (() => UpdateSourcePreference.Auto);
+        _isAnyProcessRunning = isAnyProcessRunning ?? GameProcessDetector.IsAnyRunning;
         _dispatcher = TryGetDispatcher();
 
         OpenUrl = DefaultOpenUrl;
@@ -799,47 +805,53 @@ public sealed class PluginMarketViewModel : ObservableObject
 
     public async Task InstallOrUpdateAsync(PluginMarketItemViewModel item, CancellationToken cancellationToken = default)
     {
-        if (item.Remote is null)
+        if (item.Remote is not { } remote)
         {
             return;
         }
 
+        var id = item.Id;
+        var current = FindItem(id) ?? item;
+
         if (_activeInstallId is not null)
         {
-            item.Error = "当前已有插件正在下载安装，请稍候。";
+            current.Error = "当前已有插件正在下载安装，请稍候。";
             return;
         }
 
         if (item.MarketStatus == PluginMarketStatus.RequiresNewerSparxie)
         {
-            item.Error = $"该插件需要更新版本的 Sparxie（需要 ABI {item.Remote.AbiMajor}）。";
+            current.Error = $"该插件需要更新版本的 Sparxie（需要 ABI {remote.AbiMajor}）。";
             return;
         }
 
-        if (item.IsGameRunning)
+        // 发起安装/更新前实时重扫本地插件，避免条目构造后启动的游戏绕过拦截。
+        if (IsPluginGameRunningNow(id))
         {
-            item.Error = "该插件对应的游戏正在运行，请先退出游戏再更新。";
+            const string runningMessage = "该插件对应的游戏正在运行，请先退出游戏再更新。";
+            _itemFeedback[id] = (null, runningMessage);
+            current.Error = runningMessage;
             return;
         }
 
-        _itemFeedback.Remove(item.Id);
-        item.Error = string.Empty;
-        item.Notice = string.Empty;
-        item.ProgressPercent = 0;
-        item.IsProgressIndeterminate = true;
-        item.ProgressText = "正在连接下载源…";
-        item.IsBusy = true;
-
+        _itemFeedback.Remove(id);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _activeInstallCts = linkedCts;
-        _activeInstallId = item.Id;
+        _activeInstallId = id;
+        _activeInstallPercent = 0;
+        _activeInstallIndeterminate = true;
+        _activeInstallText = "正在连接下载源…";
 
-        var progress = new InlineProgress<UpdateProgress>(p => Dispatch(() => ApplyProgress(item, p)));
+        current.Error = string.Empty;
+        current.Notice = string.Empty;
+        ApplyActiveStateTo(current);
+
+        var progress = new InlineProgress<UpdateProgress>(p => Dispatch(() => UpdateActiveProgress(id, p)));
         try
         {
             var stagingRoot = Path.Combine(_dataRoot, "plugin-staging");
             var result = await _registry.DownloadAndInstallAsync(
-                item.Remote,
+                remote,
                 _catalog.PluginsRoot,
                 stagingRoot,
                 _getSourcePreference(),
@@ -848,34 +860,39 @@ public sealed class PluginMarketViewModel : ObservableObject
 
             if (!result.Success)
             {
-                _itemFeedback[item.Id] = (null, result.Message);
-                item.Error = result.Message;
+                _itemFeedback[id] = (null, result.Message);
+                ClearActiveInstall(id, linkedCts, item);
+                if (FindItem(id) is { } failedItem)
+                {
+                    failedItem.Error = result.Message;
+                }
+
                 return;
             }
 
-            // 严禁自动启用：落盘完成后只刷新列表，引导用户手动核对哈希并启用。
+            // 严禁自动启用：落盘完成后先清掉活跃下载态再刷新列表，引导用户手动核对哈希并启用。
             var notice = result.AlreadyUpToDate
                 ? "已安装相同版本，没有改动。"
                 : result.Replaced
                     ? "已更新到插件目录，请点击「重新确认并启用」核对哈希。"
                     : "已下载到插件目录，请点击「查看并启用」核对哈希后启用。";
-            _itemFeedback[item.Id] = (notice, null);
+            _itemFeedback[id] = (notice, null);
+            ClearActiveInstall(id, linkedCts, item);
             _plugins.Refresh();
         }
         catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
         {
-            item.Notice = string.Empty;
-            item.Error = string.Empty;
+            _itemFeedback.Remove(id);
+            ClearActiveInstall(id, linkedCts, item);
+            if (FindItem(id) is { } cancelledItem)
+            {
+                cancelledItem.Notice = string.Empty;
+                cancelledItem.Error = string.Empty;
+            }
         }
         finally
         {
-            item.IsBusy = false;
-            item.ProgressText = string.Empty;
-            if (ReferenceEquals(_activeInstallCts, linkedCts))
-            {
-                _activeInstallCts = null;
-                _activeInstallId = null;
-            }
+            ClearActiveInstall(id, linkedCts, item);
         }
     }
 
@@ -883,9 +900,19 @@ public sealed class PluginMarketViewModel : ObservableObject
     {
         if (string.Equals(_activeInstallId, item.Id, StringComparison.Ordinal))
         {
-            _activeInstallCts?.Cancel();
+            var cts = _activeInstallCts;
+            try
+            {
+                cts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 取消与结束并发时忽略已释放令牌
+            }
         }
     }
+
+    internal bool IsAnyProcessRunning(IReadOnlyList<string> exeNames) => _isAnyProcessRunning(exeNames);
 
     public async Task EnableAsync(PluginMarketItemViewModel item)
     {
@@ -945,7 +972,13 @@ public sealed class PluginMarketViewModel : ObservableObject
             var state = PluginRegistryStatus.Compare(remote, local);
             var (notice, error) = _itemFeedback.GetValueOrDefault(remote.Id);
             notice ??= pluginNotices.GetValueOrDefault(remote.Id);
-            built.Add(new PluginMarketItemViewModel(this, remote, local, state, notice, error));
+            var vm = new PluginMarketItemViewModel(this, remote, local, state, notice, error);
+            if (string.Equals(vm.Id, _activeInstallId, StringComparison.Ordinal))
+            {
+                ApplyActiveStateTo(vm);
+            }
+
+            built.Add(vm);
             seen.Add(remote.Id);
         }
 
@@ -955,7 +988,13 @@ public sealed class PluginMarketViewModel : ObservableObject
             {
                 var (notice, error) = _itemFeedback.GetValueOrDefault(local.Id);
                 notice ??= pluginNotices.GetValueOrDefault(local.Id);
-                built.Add(new PluginMarketItemViewModel(this, null, local, null, notice, error));
+                var vm = new PluginMarketItemViewModel(this, null, local, null, notice, error);
+                if (string.Equals(vm.Id, _activeInstallId, StringComparison.Ordinal))
+                {
+                    ApplyActiveStateTo(vm);
+                }
+
+                built.Add(vm);
             }
         }
 
@@ -1007,29 +1046,73 @@ public sealed class PluginMarketViewModel : ObservableObject
         }
     }
 
-    private static void ApplyProgress(PluginMarketItemViewModel item, UpdateProgress progress)
+    private PluginMarketItemViewModel? FindItem(string id) =>
+        _allItems.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+
+    private bool IsPluginGameRunningNow(string id) =>
+        _catalog.Scan().FirstOrDefault(entry => string.Equals(entry.Id, id, StringComparison.Ordinal))?.Manifest is { } manifest
+        && _isAnyProcessRunning(manifest.ExeNames);
+
+    private void ApplyActiveStateTo(PluginMarketItemViewModel item)
     {
+        item.IsProgressIndeterminate = _activeInstallIndeterminate;
+        item.ProgressPercent = _activeInstallPercent;
+        item.ProgressText = _activeInstallText;
+        item.IsBusy = true;
+    }
+
+    private void UpdateActiveProgress(string id, UpdateProgress progress)
+    {
+        if (!string.Equals(_activeInstallId, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         if (progress.State == UpdateState.Downloading && progress.TotalBytes > 0)
         {
-            var percent = Math.Clamp(progress.DownloadedBytes * 100.0 / progress.TotalBytes, 0, 100);
-            item.IsProgressIndeterminate = false;
-            item.ProgressPercent = percent;
-            item.ProgressText = $"正在下载 {PluginRegistryStatus.FormatBytes(progress.DownloadedBytes)} / {PluginRegistryStatus.FormatBytes(progress.TotalBytes)}";
+            _activeInstallIndeterminate = false;
+            _activeInstallPercent = Math.Clamp(progress.DownloadedBytes * 100.0 / progress.TotalBytes, 0, 100);
+            _activeInstallText = $"正在下载 {PluginRegistryStatus.FormatBytes(progress.DownloadedBytes)} / {PluginRegistryStatus.FormatBytes(progress.TotalBytes)}";
         }
         else if (progress.State == UpdateState.Verifying)
         {
-            item.IsProgressIndeterminate = true;
-            item.ProgressText = progress.StatusText ?? "正在校验文件完整性…";
+            _activeInstallIndeterminate = true;
+            _activeInstallText = progress.StatusText ?? "正在校验文件完整性…";
         }
         else if (progress.State == UpdateState.Applying)
         {
-            item.IsProgressIndeterminate = true;
-            item.ProgressText = progress.StatusText ?? "正在安装到插件目录…";
+            _activeInstallIndeterminate = true;
+            _activeInstallText = progress.StatusText ?? "正在安装到插件目录…";
         }
         else
         {
-            item.IsProgressIndeterminate = true;
-            item.ProgressText = progress.StatusText ?? "正在处理…";
+            _activeInstallIndeterminate = true;
+            _activeInstallText = progress.StatusText ?? "正在处理…";
+        }
+
+        if (FindItem(id) is { } current)
+        {
+            ApplyActiveStateTo(current);
+        }
+    }
+
+    private void ClearActiveInstall(string id, CancellationTokenSource ownerCts, PluginMarketItemViewModel originalItem)
+    {
+        if (ReferenceEquals(_activeInstallCts, ownerCts))
+        {
+            _activeInstallCts = null;
+            _activeInstallId = null;
+            _activeInstallPercent = 0;
+            _activeInstallIndeterminate = false;
+            _activeInstallText = string.Empty;
+        }
+
+        originalItem.IsBusy = false;
+        originalItem.ProgressText = string.Empty;
+        if (FindItem(id) is { } current && !ReferenceEquals(current, originalItem))
+        {
+            current.IsBusy = false;
+            current.ProgressText = string.Empty;
         }
     }
 

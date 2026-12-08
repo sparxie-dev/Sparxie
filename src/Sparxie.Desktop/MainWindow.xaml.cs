@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     private string? _pendingExternalUri;
     private Control? _focusBeforeSettings;
     private Control? _focusBeforeProfiles;
+    private Control? _focusBeforePluginMarket;
 
     public MainWindow(MainWindowViewModel viewModel, LauncherService launcher, UpdateCoordinator? updateCoordinator = null)
     {
@@ -77,6 +78,10 @@ public sealed partial class MainWindow : Window
             else if (e.PropertyName == nameof(MainWindowViewModel.IsProfilesVisible))
             {
                 HandleLayerFocusChange(_viewModel.IsProfilesVisible, ref _focusBeforeProfiles, ProfileManagerView.FocusInitialControl, () => HomePageView.PrimaryFocusTarget);
+            }
+            else if (e.PropertyName == nameof(MainWindowViewModel.IsPluginMarketVisible))
+            {
+                HandleLayerFocusChange(_viewModel.IsPluginMarketVisible, ref _focusBeforePluginMarket, PluginMarketView.FocusInitialControl, () => HomePageView.PrimaryFocusTarget);
             }
         };
         Root.SizeChanged += (_, e) => SettingsDrawerView.UpdateWidth(e.NewSize.Width);

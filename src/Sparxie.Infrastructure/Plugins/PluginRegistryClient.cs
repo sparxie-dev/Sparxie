@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sparxie.Infrastructure.Configuration;
+using Sparxie.Infrastructure.Processes;
 using Sparxie.Infrastructure.Update;
 
 namespace Sparxie.Infrastructure.Plugins;
@@ -37,6 +38,7 @@ public sealed class PluginRegistryClient
     private readonly MultiSourceUpdateClient _indexClient;
     private readonly MultiSourceUpdateClient _mirrorClient;
     private readonly PackageDownloader _downloader;
+    private readonly Func<IReadOnlyList<string>, bool> _isAnyProcessRunning;
     private readonly Action<string>? _log;
 
     public PluginRegistryClient(
@@ -45,7 +47,8 @@ public sealed class PluginRegistryClient
         MultiSourceUpdateClient? indexClient = null,
         MultiSourceUpdateClient? mirrorClient = null,
         PackageDownloader? downloader = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        Func<IReadOnlyList<string>, bool>? isAnyProcessRunning = null)
     {
         _dataRoot = dataRoot;
         var sharedHttp = httpClient ?? (indexClient is null || mirrorClient is null || downloader is null
@@ -54,6 +57,7 @@ public sealed class PluginRegistryClient
         _indexClient = indexClient ?? new MultiSourceUpdateClient(sharedHttp, DefaultBaseUrls);
         _mirrorClient = mirrorClient ?? new MultiSourceUpdateClient(sharedHttp);
         _downloader = downloader ?? new PackageDownloader(sharedHttp, log);
+        _isAnyProcessRunning = isAnyProcessRunning ?? GameProcessDetector.IsAnyRunning;
         _log = log;
     }
 
@@ -145,6 +149,15 @@ public sealed class PluginRegistryClient
                 Failure: PluginMarketInstallFailure.AbiTooNew);
         }
 
+        if (IsInstalledPluginRunning(pluginsRoot, entry.Id))
+        {
+            return new PluginMarketInstallResult(
+                false,
+                "该插件对应的游戏正在运行，请先退出游戏再更新。",
+                entry.Id,
+                Failure: PluginMarketInstallFailure.Locked);
+        }
+
         var downloadDir = Path.Combine(stagingRoot, "market-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -209,6 +222,16 @@ public sealed class PluginRegistryClient
                 return new PluginMarketInstallResult(true, "已安装相同版本，没有改动。", entry.Id, Replaced: false, AlreadyUpToDate: true);
             }
 
+            // 下载耗时期间用户可能启动了游戏：提交替换前二次核验运行状态，命中则中止并清理暂存。
+            if (inspection.Kind != PluginInstallKind.New && IsInstalledPluginRunning(pluginsRoot, entry.Id))
+            {
+                return new PluginMarketInstallResult(
+                    false,
+                    "该插件对应的游戏正在运行，请先退出游戏再更新。",
+                    entry.Id,
+                    Failure: PluginMarketInstallFailure.Locked);
+            }
+
             progress?.Report(new UpdateProgress(UpdateState.Applying, entry.Latest.SizeBytes, entry.Latest.SizeBytes, "正在安装到插件目录…"));
 
             var committed = PluginInstaller.Commit(inspection, pluginsRoot, stagingRoot);
@@ -238,6 +261,26 @@ public sealed class PluginRegistryClient
             }
 
             TryDeleteDirectory(downloadDir);
+        }
+    }
+
+    private bool IsInstalledPluginRunning(string pluginsRoot, string id)
+    {
+        var manifestPath = Path.Combine(pluginsRoot, id, PluginCatalog.ManifestFileName);
+        if (!File.Exists(manifestPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            var bytes = File.ReadAllBytes(manifestPath);
+            return PluginManifest.TryParse(bytes, id, out var manifest, out _)
+                && _isAnyProcessRunning(manifest.ExeNames);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
