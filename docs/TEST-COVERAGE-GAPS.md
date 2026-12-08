@@ -25,7 +25,7 @@
 - 固定 ZZZ Runtime 清单的版本、资产名、SHA-256、DLL 清单与 ZIP 发布审计；
 - ZZZ 恢复记录、配置读写、移动端布局跨 UID 导出/合并覆盖与 Runtime 清单；
 - 多源自动更新、镜像故障转移、SHA-256 校验、社区插件市场索引拉取与多源校验下载、插件导入/信任/远程 URL 策略；
-- 自有 60 秒心跳游戏时长落盘（`PlaytimeStore`）、可选 Starward SQLite 读写联动与降级；
+- 自有 60 秒心跳游戏时长落盘（`PlaytimeStore`）、可选 Starward 协议（`starward://playtime`）联动与降级；
 - HoyoTouchCore C ABI 导出与 .NET P/Invoke 冒烟。
 
 ### WinUI 3 桌面端无头 ViewModel 与服务
