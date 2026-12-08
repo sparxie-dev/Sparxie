@@ -54,9 +54,13 @@ public sealed partial class MainWindow : Window
         _viewModel.Settings.Saved += ApplyCloseBehavior;
         _viewModel.Settings.Saved += ApplyTheme;
         _viewModel.Settings.UpdateFound += OpenUpdateWindow;
+        _viewModel.Settings.Plugins.Confirm = confirmation =>
+            PluginConfirmDialog.ShowAsync((Content as FrameworkElement)?.XamlRoot, confirmation);
         _viewModel.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MainWindowViewModel.IsProfilesVisible) or nameof(MainWindowViewModel.IsSettingsOpen))
+            if (e.PropertyName is nameof(MainWindowViewModel.IsProfilesVisible)
+                or nameof(MainWindowViewModel.IsPluginMarketVisible)
+                or nameof(MainWindowViewModel.IsSettingsOpen))
             {
                 ApplyTitleBarColors();
             }
@@ -615,19 +619,20 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 标题栏下面是什么决定它的颜色：主页上压着游戏背景图和深色渐变，固定用白字；配置页（跨标题栏的主题色遮罩）跟随主题。
+    /// 标题栏下面是什么决定它的颜色：主页上压着游戏背景图和深色渐变，固定用白字；二级全窗页（配置页、插件市场）跟随主题。
     /// 右上角的系统按钮在设置抽屉打开时压在抽屉面板上，浅色主题下同样要换成深色图标。
     /// </summary>
     private void ApplyTitleBarColors()
     {
-        AppTitleBar.RequestedTheme = _viewModel.IsProfilesVisible ? ElementTheme.Default : ElementTheme.Dark;
+        var onSubPage = _viewModel.IsProfilesVisible || _viewModel.IsPluginMarketVisible;
+        AppTitleBar.RequestedTheme = onSubPage ? ElementTheme.Default : ElementTheme.Dark;
 
         if (_titleBar is null)
         {
             return;
         }
 
-        var light = IsLightTheme && (_viewModel.IsProfilesVisible || _viewModel.IsSettingsOpen);
+        var light = IsLightTheme && (onSubPage || _viewModel.IsSettingsOpen);
         var ink = light ? Windows.UI.Color.FromArgb(0xFF, 0x14, 0x16, 0x1A) : Colors.White;
         byte tone = light ? (byte)0x00 : (byte)0xFF;
         _titleBar.ButtonForegroundColor = ink;
@@ -688,6 +693,19 @@ public sealed partial class MainWindow : Window
         else if (_viewModel.IsProfilesVisible)
         {
             _viewModel.ShowHomeCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (_viewModel.IsPluginMarketVisible)
+        {
+            if (_viewModel.PluginMarket.IsNarrowDetailOpen)
+            {
+                _viewModel.PluginMarket.CloseDetailCommand.Execute(null);
+            }
+            else
+            {
+                _viewModel.ShowHomeCommand.Execute(null);
+            }
+
             e.Handled = true;
         }
     }

@@ -76,6 +76,13 @@
             <views:ProfileManagerPage x:Name="ProfileManagerView" Margin="0,48,0,0" />
         </Grid>
 
+        <!-- 插件市场全窗可返回页：与 Profile 页共用 PageScrimBrush，位于标题栏之下。 -->
+        <Grid x:Name="PluginMarketLayer" Grid.RowSpan="2"
+              Visibility="{Binding IsPluginMarketVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+              Background="{ThemeResource PageScrimBrush}">
+            <views:PluginMarketPage Margin="0,48,0,0" />
+        </Grid>
+
         <Grid x:Name="AppTitleBar">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />

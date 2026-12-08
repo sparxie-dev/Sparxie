@@ -205,6 +205,9 @@
                             <!-- 没有对应条目的消息（例如导入失败）。 -->
                             <TextBlock Text="{Binding Settings.Plugins.Message}" TextWrapping="Wrap"
                                        Visibility="{Binding Settings.Plugins.ShowStandaloneMessage, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            <Button Content="浏览插件市场" HorizontalAlignment="Stretch" MinHeight="48"
+                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Command="{Binding ShowPluginMarketCommand}" />
                             <Button Content="导入插件…" HorizontalAlignment="Stretch" MinHeight="48" AutomationProperties.Name="导入插件">
                                 <Button.Flyout>
                                     <MenuFlyout Placement="Bottom">

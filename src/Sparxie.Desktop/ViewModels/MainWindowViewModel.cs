@@ -1,4 +1,6 @@
 using Sparxie.Desktop.Services;
+using Sparxie.Infrastructure.Configuration;
+using Sparxie.Infrastructure.Plugins;
 
 namespace Sparxie.Desktop.ViewModels;
 
@@ -6,6 +8,7 @@ public enum DesktopPage
 {
     Home,
     Profiles,
+    PluginMarket,
 }
 
 public sealed class MainWindowViewModel : ObservableObject
@@ -17,11 +20,13 @@ public sealed class MainWindowViewModel : ObservableObject
         HomeViewModel home,
         ProfileManagerViewModel profiles,
         SettingsViewModel settings,
-        SettingsPanelState settingsPanel)
+        SettingsPanelState settingsPanel,
+        PluginMarketViewModel? pluginMarket = null)
     {
         Home = home;
         Profiles = profiles;
         Settings = settings;
+        PluginMarket = pluginMarket ?? CreateDefaultPluginMarket(settings);
         Settings.Saved += Home.NotifyDebugModeChanged;
         Settings.Saved += Home.NotifyBackgroundPreferencesChanged;
         Settings.Plugins.Changed += OnPluginsChanged;
@@ -29,6 +34,7 @@ public sealed class MainWindowViewModel : ObservableObject
         _settingsPanel.Changed += OnSettingsPanelChanged;
         ShowHomeCommand = new RelayCommand(ShowHome);
         ShowProfilesCommand = new RelayCommand(ShowProfiles);
+        ShowPluginMarketCommand = new RelayCommand(ShowPluginMarket);
         ToggleSettingsCommand = new RelayCommand(_settingsPanel.Toggle);
         CloseSettingsCommand = new RelayCommand(_settingsPanel.Close);
     }
@@ -39,9 +45,13 @@ public sealed class MainWindowViewModel : ObservableObject
 
     public SettingsViewModel Settings { get; }
 
+    public PluginMarketViewModel PluginMarket { get; }
+
     public RelayCommand ShowHomeCommand { get; }
 
     public RelayCommand ShowProfilesCommand { get; }
+
+    public RelayCommand ShowPluginMarketCommand { get; }
 
     public RelayCommand ToggleSettingsCommand { get; }
 
@@ -59,6 +69,7 @@ public sealed class MainWindowViewModel : ObservableObject
 
             OnPropertyChanged(nameof(IsHomeVisible));
             OnPropertyChanged(nameof(IsProfilesVisible));
+            OnPropertyChanged(nameof(IsPluginMarketVisible));
             OnPropertyChanged(nameof(IsHomeChromeVisible));
         }
     }
@@ -66,6 +77,8 @@ public sealed class MainWindowViewModel : ObservableObject
     public bool IsHomeVisible => CurrentPage == DesktopPage.Home;
 
     public bool IsProfilesVisible => CurrentPage == DesktopPage.Profiles;
+
+    public bool IsPluginMarketVisible => CurrentPage == DesktopPage.PluginMarket;
 
     /// <summary>主页专属控件（游戏标签、Profile/启动按钮）的可见性：仅主页且设置抽屉关闭时显示。</summary>
     public bool IsHomeChromeVisible => CurrentPage == DesktopPage.Home && !_settingsPanel.IsOpen;
@@ -112,9 +125,26 @@ public sealed class MainWindowViewModel : ObservableObject
         CurrentPage = DesktopPage.Profiles;
     }
 
+    private void ShowPluginMarket()
+    {
+        _settingsPanel.Close();
+        CurrentPage = DesktopPage.PluginMarket;
+        PluginMarket.EnsureLoaded();
+    }
+
     private void OnSettingsPanelChanged()
     {
         OnPropertyChanged(nameof(IsSettingsOpen));
         OnPropertyChanged(nameof(IsHomeChromeVisible));
+    }
+
+    private static PluginMarketViewModel CreateDefaultPluginMarket(SettingsViewModel settings)
+    {
+        var dataRoot = AppDataDirectory.Resolve();
+        return new PluginMarketViewModel(
+            new PluginRegistryClient(dataRoot, log: msg => DesktopLog.Write(msg)),
+            new PluginCatalog(CombinedGameCatalog.PluginsDirectory, new PluginTrustStore(CombinedGameCatalog.TrustFilePath)),
+            settings.Plugins,
+            dataRoot);
     }
 }

@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Sparxie.Desktop.Services;
 using Sparxie.Desktop.ViewModels;
 using Sparxie.Infrastructure.Playtime;
+using Sparxie.Infrastructure.Plugins;
 
 namespace Sparxie.Desktop;
 
@@ -70,11 +71,19 @@ public partial class App : Application
         var homeViewModel = new HomeViewModel(data, launcher, playtimeStore);
         var updateCoordinator = new UpdateCoordinator(data, () => homeViewModel.HasAnyActiveGame);
         var settingsPanel = new SettingsPanelState();
+        var settingsViewModel = new SettingsViewModel(data, updateCoordinator, urlProtocol);
+        var pluginMarket = new PluginMarketViewModel(
+            new PluginRegistryClient(AppPaths.DataRoot, log: msg => DesktopLog.Write(msg)),
+            new PluginCatalog(CombinedGameCatalog.PluginsDirectory, new PluginTrustStore(CombinedGameCatalog.TrustFilePath)),
+            settingsViewModel.Plugins,
+            AppPaths.DataRoot,
+            () => updateCoordinator.CurrentSource);
         var viewModel = new MainWindowViewModel(
             homeViewModel,
             new ProfileManagerViewModel(data, playtimeStore: playtimeStore),
-            new SettingsViewModel(data, updateCoordinator, urlProtocol),
-            settingsPanel);
+            settingsViewModel,
+            settingsPanel,
+            pluginMarket);
         if (LaunchErrorInfo.FromConfigChanges(data.LoadChanges) is { } configProblem)
         {
             viewModel.Home.ShowStartupProblem(configProblem);

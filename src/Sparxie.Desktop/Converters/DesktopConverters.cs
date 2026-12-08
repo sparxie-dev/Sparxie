@@ -60,3 +60,22 @@ public sealed class PriorityDisplayConverter : IValueConverter
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>
         throw new NotSupportedException();
 }
+
+/// <summary>安全转换本地图片路径或 https 地址为 BitmapImage，非法或缺失时返回 null。</summary>
+public sealed class SafeImageSourceConverter : IValueConverter
+{
+    public object? Convert(object value, Type targetType, object parameter, string language)
+    {
+        if (value is string source && !string.IsNullOrWhiteSpace(source)
+            && Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || (uri.IsFile && File.Exists(uri.LocalPath))))
+        {
+            return new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri);
+        }
+
+        return null;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}

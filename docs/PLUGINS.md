@@ -1,7 +1,7 @@
 # 第三方游戏插件
 
 Sparxie 可以加载第三方提供的游戏模块（插件）。主仓库和主发布包**不包含、不托管、不推荐任何第三方插件**；
-插件由它的作者在自己的仓库发布，用户自行下载并放进数据目录。本文件只描述接口与加载规则。
+插件由作者在自己的仓库发布，用户可通过「设置 → 第三方游戏插件 → 浏览插件市场」按社区索引下载，或自行下载后导入数据目录。本文件描述接口、索引与加载规则。
 
 > 插件未经 Sparxie 审计，启用后以**管理员权限**在 SessionHost 进程内运行原生代码，不提供沙箱。
 > 只启用你信任其来源的插件。是否合规（游戏用户协议、反作弊、著作权等）由插件作者和使用者自行判断。
@@ -160,3 +160,12 @@ powershell -File tests\MockGameModule\build_mock.ps1
 设置里“第三方游戏插件”卡片支持把 `.zip` 或文件夹直接拖进去（一次最多 8 个，其余文件会被忽略并提示）；也可以点“导入插件…”选择。
 
 导入分两步：先检查（解到暂存目录、校验），再提交（换进 plugins 目录）。已有同 id 的插件时，会按版本提示“升级 / 降级 / 替换”，内容完全相同则直接跳过；对应游戏正在运行时拒绝替换。失败分类：不支持的文件、过大、路径越界、含链接、缺 plugin.json、manifest 无效、缺 module.dll、id 非法、被占用。
+
+## 社区插件市场（plugin-registry）
+
+Desktop 的「插件市场」页面读取公开社区索引仓库 `sparxie-dev/plugin-registry` 的 `v1/index.json`（`schemaVersion: 1`），不依赖自建后端服务：
+
+- **多源索引与离线缓存**：按 官网静态镜像（`https://sparxie.dev/plugins/v1/index.json`）→ jsDelivr（`https://cdn.jsdelivr.net/gh/sparxie-dev/plugin-registry@main/v1/index.json`）→ GitHub Raw（`https://raw.githubusercontent.com/sparxie-dev/plugin-registry/main/v1/index.json`）顺序自动故障转移，遵循应用设置中的“更新源”偏好；拉取成功后原子缓存到 `<DataRoot>\cache\plugins\index.json`，用于再次打开时秒显与离线回退。
+- **地址校验**：索引中的 `downloadUrl`、`iconUrl`、`repo`、`homepage`、`releaseUrl` 全部经 `RemoteUrlPolicy.IsAllowed` 校验（仅允许 `https://`，拒绝本机与内网地址）。
+- **多镜像下载与三重 SHA-256 交叉校验**：下载安装包时复用更新系统的镜像列表（`mirrors.json` 及默认兜底镜像）落盘到 `<DataRoot>\plugin-staging\`，先校验压缩包 `zipSha256`，再由 `PluginInstaller.Inspect` 解包检查，并逐项核对解包后的 `id`、`version`、`module.dll`（`dllSha256`）与 `plugin.json`（`manifestSha256`）与索引一致后才提交到 `plugins\<id>\`；任一项不匹配都会立即中止并清理暂存目录。
+- **不变的安全边界**：通过插件市场下载或更新的插件**绝不会自动启用**，下载过程不写 `plugin-trust.json`。新安装的插件保持“未启用”，更新后的插件变为“文件已变化”，都必须由用户显式点击启用、在确认框核对风险与哈希并勾选确认后才会生效。

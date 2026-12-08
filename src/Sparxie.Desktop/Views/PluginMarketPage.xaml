@@ -1,0 +1,447 @@
+<Page
+    x:Class="Sparxie.Desktop.Views.PluginMarketPage"
+    x:Name="MarketRoot"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:Sparxie.Desktop.ViewModels">
+    <Page.Resources>
+        <Style x:Key="RowDivider" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{ThemeResource GlassStrokeBrush}" />
+        </Style>
+    </Page.Resources>
+
+    <Grid Background="Transparent" SizeChanged="OnPageSizeChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 紧凑顶栏：宽视口单行排布，窄视口自动折为两行，避免控件挤压。 -->
+        <Grid x:Name="TopBarGrid" Padding="24,8,20,10" ColumnSpacing="14" RowSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Button Height="44" MinWidth="88" Padding="14,0" CornerRadius="22" Command="{Binding ShowHomeCommand}"
+                        Background="{ThemeResource GlassOverlayBrush}"
+                        BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1"
+                        ToolTipService.ToolTip="返回主页" AutomationProperties.Name="返回主页">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE72B;" FontSize="16" />
+                        <TextBlock Text="返回" FontSize="15" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <TextBlock Text="插件市场" Style="{StaticResource PageTitle}" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <SelectorBar x:Name="TabSelector" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center"
+                         SelectionChanged="OnTabSelectionChanged">
+                <SelectorBarItem x:Name="DiscoverTabItem" Text="{Binding PluginMarket.DiscoverTabLabel}" IsSelected="True" />
+                <SelectorBarItem x:Name="InstalledTabItem" Text="{Binding PluginMarket.InstalledTabLabel}" />
+            </SelectorBar>
+
+            <TextBox x:Name="SearchInput" Grid.Row="0" Grid.Column="2" MinHeight="44" MinWidth="240" MaxWidth="320"
+                     HorizontalAlignment="Right" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                     PlaceholderText="搜索插件名称、作者或标识…"
+                     Text="{Binding PluginMarket.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="搜索插件" />
+
+            <Button x:Name="RefreshButton" Grid.Row="0" Grid.Column="3" Width="44" Height="44" Padding="0" CornerRadius="14"
+                    VerticalAlignment="Center"
+                    Command="{Binding PluginMarket.RefreshCommand}"
+                    ToolTipService.ToolTip="刷新插件市场" AutomationProperties.Name="刷新插件市场">
+                <FontIcon Glyph="&#xE72C;" FontSize="16" />
+            </Button>
+        </Grid>
+
+        <!-- 主玻璃面板：顶部单行第三方说明 + 响应式主从布局（宽视口左右分栏，窄视口切换为可返回详情页）。 -->
+        <Grid Grid.Row="1" Padding="20,0,20,20">
+            <Border CornerRadius="{StaticResource PanelRadius}"
+                    Background="{ThemeResource GlassPanelBrush}"
+                    BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1">
+                <Grid x:Name="WorkspaceGrid" SizeChanged="OnWorkspaceSizeChanged">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- 精简风险提示与加载/离线状态条 -->
+                    <Border Padding="20,10" BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="0,0,0,1">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE946;" FontSize="14" Foreground="{ThemeResource GlassMutedTextBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text="社区插件由第三方作者维护，未经 Sparxie 审计。下载后默认不启用，需手动核对哈希并确认启用。"
+                                           Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="6"
+                                            Visibility="{Binding PluginMarket.IsLoading, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <ProgressRing Width="14" Height="14" IsActive="{Binding PluginMarket.IsLoading}" />
+                                    <TextBlock Text="正在同步…" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding PluginMarket.WarningMessage}" FontSize="12" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                           Visibility="{Binding PluginMarket.HasWarning, Converter={StaticResource BoolToVisibilityConverter}}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 主从工作区 -->
+                    <Grid x:Name="MasterDetailGrid" Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="ListColumnDefinition" Width="*" />
+                            <ColumnDefinition x:Name="DetailColumnDefinition" Width="420" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- 左栏：插件卡片列表 -->
+                        <Grid x:Name="ListPane" Grid.Column="0"
+                              Visibility="{Binding PluginMarket.ShowListPane, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <!-- 加载失败且无缓存时的提示 -->
+                            <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32"
+                                        Visibility="{Binding PluginMarket.HasError, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <FontIcon Glyph="&#xE783;" FontSize="28" Foreground="{ThemeResource SystemFillColorCautionBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Text="{Binding PluginMarket.ErrorMessage}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="360" />
+                                <Button Content="重试" MinHeight="40" Padding="20,0" HorizontalAlignment="Center"
+                                        Command="{Binding PluginMarket.RefreshCommand}" />
+                            </StackPanel>
+
+                            <!-- 空状态 -->
+                            <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="32"
+                                        Visibility="{Binding PluginMarket.ShowEmptyState, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <TextBlock Text="{Binding PluginMarket.EmptyStateText}" Style="{StaticResource CaptionText}" FontSize="14" HorizontalAlignment="Center" />
+                            </StackPanel>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Visibility="{Binding PluginMarket.HasItems, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <ItemsControl ItemsSource="{Binding PluginMarket.FilteredItems}" Padding="20,16">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:PluginMarketItemViewModel">
+                                            <Grid Margin="0,0,0,10" Tapped="OnCardTapped" Background="Transparent">
+                                                <Border Padding="16,14" CornerRadius="14"
+                                                        Background="{ThemeResource GlassCardBrush}"
+                                                        BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1">
+                                                    <Grid ColumnSpacing="14">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <!-- 插件图标（无图标或加载失败时显示占位图标） -->
+                                                        <Border Width="44" Height="44" CornerRadius="10" VerticalAlignment="Top"
+                                                                Background="{ThemeResource GlassAcrylicBrush}"
+                                                                BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1">
+                                                            <Grid>
+                                                                <FontIcon Glyph="&#xEA86;" FontSize="20"
+                                                                          Foreground="{ThemeResource GlassMutedTextBrush}"
+                                                                          Visibility="{x:Bind HasIcon, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                                                <Image Stretch="UniformToFill"
+                                                                       Source="{x:Bind IconSource, Mode=OneWay, Converter={StaticResource SafeImageSourceConverter}}"
+                                                                       ImageFailed="OnPluginIconFailed" />
+                                                            </Grid>
+                                                        </Border>
+
+                                                        <!-- 中间主体：名称、版本/作者、简介、进度或提示 -->
+                                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <TextBlock Text="{x:Bind DisplayName}" FontSize="15" FontWeight="SemiBold"
+                                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{x:Bind VersionText}" Style="{StaticResource CaptionText}"
+                                                                           VerticalAlignment="Center"
+                                                                           Visibility="{x:Bind HasVersion, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                <TextBlock Text="{x:Bind Author}" Style="{StaticResource CaptionText}"
+                                                                           VerticalAlignment="Center"
+                                                                           Visibility="{x:Bind HasAuthor, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{x:Bind Summary}" Style="{StaticResource CaptionText}"
+                                                                       FontSize="13" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                                       Visibility="{x:Bind HasSummary, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                            <StackPanel Spacing="4" Margin="0,4,0,0"
+                                                                        Visibility="{x:Bind IsBusy, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                <ProgressBar Minimum="0" Maximum="100"
+                                                                             Value="{x:Bind ProgressPercent, Mode=OneWay}"
+                                                                             IsIndeterminate="{x:Bind IsProgressIndeterminate, Mode=OneWay}" />
+                                                                <TextBlock Text="{x:Bind ProgressText, Mode=OneWay}" Style="{StaticResource CaptionText}" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{x:Bind Notice, Mode=OneWay}" Style="{StaticResource CaptionText}"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                       Visibility="{x:Bind HasNotice, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                            <TextBlock Text="{x:Bind Error, Mode=OneWay}" Style="{StaticResource CaptionText}"
+                                                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                       Visibility="{x:Bind HasError, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                        </StackPanel>
+
+                                                        <!-- 右侧：状态徽标 + 主操作按钮 -->
+                                                        <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right">
+                                                                <Grid VerticalAlignment="Center">
+                                                                    <FontIcon Glyph="{x:Bind StatusGlyph}" FontSize="13" Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                                              Visibility="{x:Bind IsStatusSuccess, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                    <FontIcon Glyph="{x:Bind StatusGlyph}" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                                              Visibility="{x:Bind IsStatusAccent, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                    <FontIcon Glyph="{x:Bind StatusGlyph}" FontSize="13" Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                                              Visibility="{x:Bind IsStatusCaution, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                    <FontIcon Glyph="{x:Bind StatusGlyph}" FontSize="13" Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                                              Visibility="{x:Bind IsStatusCritical, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                    <FontIcon Glyph="{x:Bind StatusGlyph}" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                              Visibility="{x:Bind IsStatusNeutral, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                                </Grid>
+                                                                <TextBlock Text="{x:Bind StatusText}" FontSize="12" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                            <Button Content="{x:Bind PrimaryActionLabel}" MinHeight="36" Padding="14,0"
+                                                                    HorizontalAlignment="Right"
+                                                                    Style="{ThemeResource AccentButtonStyle}"
+                                                                    Command="{x:Bind PrimaryActionCommand}"
+                                                                    IsEnabled="{x:Bind CanInvokePrimaryAction, Mode=OneWay}"
+                                                                    Visibility="{x:Bind HasPrimaryAction, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                                <!-- 选中高亮描边（仅跟随主题强调色，不堆多层灰底） -->
+                                                <Border CornerRadius="14" BorderThickness="1.5"
+                                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        IsHitTestVisible="False"
+                                                        Visibility="{x:Bind IsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- 右栏 / 窄视口详情页：完整介绍、隐私说明、链接、SHA-256 哈希与操作区 -->
+                        <Border x:Name="DetailPane" Grid.Column="1"
+                                BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1,0,0,0"
+                                Visibility="{Binding PluginMarket.ShowDetailPane, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel DataContext="{Binding PluginMarket.SelectedItem}" Padding="22,18" Spacing="16">
+                                    <!-- 窄视口返回列表按钮 -->
+                                    <Button MinHeight="40" Padding="12,0" HorizontalAlignment="Left"
+                                            Command="{Binding DataContext.PluginMarket.CloseDetailCommand, ElementName=MarketRoot}"
+                                            AutomationProperties.Name="返回插件列表"
+                                            Visibility="{Binding DataContext.PluginMarket.ShowNarrowBackHeader, ElementName=MarketRoot, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                                            <TextBlock Text="返回列表" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <!-- 详情头部：图标 + 名称 + 标识 + 状态徽标 -->
+                                    <Grid ColumnSpacing="14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="56" Height="56" CornerRadius="12" VerticalAlignment="Top"
+                                                Background="{ThemeResource GlassAcrylicBrush}"
+                                                BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1">
+                                            <Grid>
+                                                <FontIcon x:Name="DetailIconFallback" Glyph="&#xEA86;" FontSize="24"
+                                                          Foreground="{ThemeResource GlassMutedTextBrush}"
+                                                          Visibility="{Binding HasIcon, Converter={StaticResource InverseBoolToVisibilityConverter}}" />
+                                                <Image x:Name="DetailIconImage" Stretch="UniformToFill"
+                                                       Source="{Binding IconSource, Converter={StaticResource SafeImageSourceConverter}}"
+                                                       ImageFailed="OnPluginIconFailed" />
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DisplayName}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Id}" Style="{StaticResource CaptionText}" IsTextSelectionEnabled="True" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0">
+                                                <Grid VerticalAlignment="Center">
+                                                    <FontIcon Glyph="{Binding StatusGlyph}" FontSize="14" Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                              Visibility="{Binding IsStatusSuccess, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <FontIcon Glyph="{Binding StatusGlyph}" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                              Visibility="{Binding IsStatusAccent, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <FontIcon Glyph="{Binding StatusGlyph}" FontSize="14" Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                              Visibility="{Binding IsStatusCaution, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <FontIcon Glyph="{Binding StatusGlyph}" FontSize="14" Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                              Visibility="{Binding IsStatusCritical, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <FontIcon Glyph="{Binding StatusGlyph}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                              Visibility="{Binding IsStatusNeutral, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding StatusText}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding LocalStatusNote}" Style="{StaticResource CaptionText}" VerticalAlignment="Center"
+                                                           Visibility="{Binding HasLocalStatusNote, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Text="{Binding MetaLine}" Style="{StaticResource CaptionText}" />
+
+                                    <!-- 下载 / 校验进度 -->
+                                    <StackPanel Spacing="6"
+                                                Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <ProgressBar Minimum="0" Maximum="100"
+                                                     Value="{Binding ProgressPercent}"
+                                                     IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding ProgressText}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Content="取消" MinHeight="36" Padding="14,0"
+                                                    Command="{Binding CancelInstallCommand}" />
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <!-- 操作按钮区 -->
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="安装" MinHeight="44" Padding="20,0"
+                                                Style="{ThemeResource AccentButtonStyle}"
+                                                Command="{Binding InstallOrUpdateCommand}"
+                                                Visibility="{Binding ShowInstallButton, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <Button Content="{Binding UpdateButtonLabel}" MinHeight="44" Padding="20,0"
+                                                Style="{ThemeResource AccentButtonStyle}"
+                                                Command="{Binding InstallOrUpdateCommand}"
+                                                Visibility="{Binding ShowUpdateButton, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <Button Content="{Binding EnableLabel}" MinHeight="44" Padding="20,0"
+                                                Style="{ThemeResource AccentButtonStyle}"
+                                                Command="{Binding EnableCommand}"
+                                                Visibility="{Binding ShowEnableButton, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <Button Content="停用" MinHeight="44" Padding="18,0"
+                                                Command="{Binding DisableCommand}"
+                                                IsEnabled="{Binding CanDisable}"
+                                                Visibility="{Binding ShowDisableButton, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <Button Width="44" Height="44" Padding="0"
+                                                IsEnabled="{Binding IsNotBusy}"
+                                                AutomationProperties.Name="更多操作" ToolTipService.ToolTip="更多操作"
+                                                Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <FontIcon Glyph="&#xE712;" FontSize="16" />
+                                            <Button.Flyout>
+                                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                    <MenuFlyoutItem Text="打开所在文件夹" Command="{Binding OpenFolderCommand}" />
+                                                    <MenuFlyoutItem Text="重新安装" Command="{Binding InstallOrUpdateCommand}"
+                                                                    Visibility="{Binding CanReinstall, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <MenuFlyoutItem Text="立即恢复注册表" Command="{Binding RestoreBackupCommand}"
+                                                                    Visibility="{Binding HasPendingBackup, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    <MenuFlyoutSeparator />
+                                                    <MenuFlyoutItem Text="删除…" Command="{Binding DeleteCommand}" IsEnabled="{Binding CanDelete}"
+                                                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                                                </MenuFlyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                    </StackPanel>
+
+                                    <!-- 反馈提示 / 风险拦截 / 遗留备份 / 错误 -->
+                                    <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" FontSize="13"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               AutomationProperties.LiveSetting="Polite"
+                                               Visibility="{Binding HasNotice, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="{Binding BlockReason}" TextWrapping="Wrap" FontSize="12"
+                                               Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                               Visibility="{Binding HasBlockReason, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="注册表改动尚未恢复：关闭游戏后，可在“⋯”里恢复。" TextWrapping="Wrap" FontSize="12"
+                                               Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                               Visibility="{Binding HasPendingBackup, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                    <TextBlock Text="{Binding Error}" TextWrapping="Wrap" FontSize="13"
+                                               Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                               AutomationProperties.LiveSetting="Assertive"
+                                               Visibility="{Binding HasError, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                    <Border Style="{StaticResource RowDivider}" />
+
+                                    <!-- 简介与能力 -->
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" FontSize="14"
+                                                   Visibility="{Binding HasSummary, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        <StackPanel Spacing="2" Visibility="{Binding HasCapabilities, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <TextBlock Text="声明的能力" Style="{StaticResource CaptionText}" />
+                                            <TextBlock Text="{Binding CapabilitiesText}" TextWrapping="Wrap" FontSize="13" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- 作者自述：隐私说明 + 外链 -->
+                                    <StackPanel Spacing="10" Visibility="{Binding HasAuthorNotes, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <TextBlock Text="以下为作者自述，未经 Sparxie 验证" Style="{StaticResource CaptionText}" />
+                                        <StackPanel Spacing="2" Visibility="{Binding HasPrivacyNote, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <TextBlock Text="数据与联网" Style="{StaticResource CaptionText}" />
+                                            <TextBlock Text="{Binding PrivacyNote}" TextWrapping="Wrap" FontSize="13" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="16"
+                                                    Visibility="{Binding HasAnyLinks, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <HyperlinkButton Content="源码仓库" Padding="0" Command="{Binding OpenRepoCommand}"
+                                                             Visibility="{Binding HasRepoUrl, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            <HyperlinkButton Content="发布页面" Padding="0" Command="{Binding OpenReleaseCommand}"
+                                                             Visibility="{Binding HasReleaseUrl, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            <HyperlinkButton Content="项目主页" Padding="0" Command="{Binding OpenHomepageCommand}"
+                                                             Visibility="{Binding HasHomepageUrl, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <Border Style="{StaticResource RowDivider}"
+                                            Visibility="{Binding HasHashes, Converter={StaticResource BoolToVisibilityConverter}}" />
+
+                                    <!-- 校验哈希（SHA-256） -->
+                                    <Expander Header="校验哈希（SHA-256）" HorizontalAlignment="Stretch" IsExpanded="True"
+                                              Visibility="{Binding HasHashes, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <StackPanel Spacing="12" Padding="0,4">
+                                            <StackPanel Spacing="2" Visibility="{Binding HasZipSha256, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock Text="安装包（.zip）" Style="{StaticResource CaptionText}" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding ZipSha256Formatted}" FontFamily="Consolas" FontSize="12"
+                                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="1" Content="复制" MinHeight="32" Padding="10,0"
+                                                            Tag="{Binding ZipSha256}" Click="OnCopyHashClick"
+                                                            AutomationProperties.Name="复制安装包 SHA-256" />
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <StackPanel Spacing="2" Visibility="{Binding HasDllSha256, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock Text="module.dll" Style="{StaticResource CaptionText}" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding DllSha256Formatted}" FontFamily="Consolas" FontSize="12"
+                                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="1" Content="复制" MinHeight="32" Padding="10,0"
+                                                            Tag="{Binding DllSha256}" Click="OnCopyHashClick"
+                                                            AutomationProperties.Name="复制 module.dll SHA-256" />
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <StackPanel Spacing="2" Visibility="{Binding HasManifestSha256, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock Text="plugin.json" Style="{StaticResource CaptionText}" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding ManifestSha256Formatted}" FontFamily="Consolas" FontSize="12"
+                                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                                                    <Button Grid.Column="1" Content="复制" MinHeight="32" Padding="10,0"
+                                                            Tag="{Binding ManifestSha256}" Click="OnCopyHashClick"
+                                                            AutomationProperties.Name="复制 plugin.json SHA-256" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Expander>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Page>
