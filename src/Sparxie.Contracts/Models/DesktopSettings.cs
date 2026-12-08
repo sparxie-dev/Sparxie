@@ -37,4 +37,7 @@ public sealed class DesktopSettings
 
     /// <summary>更新完成后自动重启；默认关闭。</summary>
     public bool AutoRestartAfterUpdate { get; set; }
+
+    /// <summary>注册自定义 URL 协议 sparxie://（HKCU，无需管理员权限），允许外部链接唤起或启动指定配置；默认关闭。</summary>
+    public bool EnableUrlProtocol { get; set; }
 }

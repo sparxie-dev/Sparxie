@@ -22,6 +22,8 @@ public sealed partial class MainWindow : Window
     private readonly MainWindowViewModel _viewModel;
     private readonly UpdateCoordinator? _updateCoordinator;
     private UpdateWindow? _updateWindow;
+    private bool _rootLoaded;
+    private string? _pendingExternalUri;
 
     public MainWindow(MainWindowViewModel viewModel, LauncherService launcher, UpdateCoordinator? updateCoordinator = null)
     {
@@ -32,6 +34,7 @@ public sealed partial class MainWindow : Window
         if (Content is FrameworkElement root)
         {
             root.DataContext = viewModel;
+            root.Loaded += OnRootLoaded;
         }
         Title = "Sparxie";
         Closed += OnClosed;
@@ -67,6 +70,7 @@ public sealed partial class MainWindow : Window
 
         _viewModel.Home.PropertyChanged += OnHomePropertyChanged;
         _viewModel.Home.ConfirmFirstPluginLaunch = ConfirmFirstPluginLaunchAsync;
+        _viewModel.Home.ConfirmExternalLaunch = ConfirmExternalLaunchAsync;
         _viewModel.Home.GameRunning += OnGameRunning;
         // 缓存背景在 HomeViewModel 构造期就同步设置了，早于这里订阅；补一次，否则启动时背景与主题色不会生效。
         if (_viewModel.Home.BackgroundPath is { } initial)
@@ -125,6 +129,73 @@ public sealed partial class MainWindow : Window
         window.Closed += (_, _) => _updateWindow = null;
         _updateWindow = window;
         window.Activate();
+    }
+
+    /// <summary>外部 sparxie://launch/ 链接启动前的安全确认：防止外部链接静默拉起游戏，默认按钮是“取消”。</summary>
+    private async Task<bool> ConfirmExternalLaunchAsync(HomeViewModel.ExternalLaunchPrompt prompt)
+    {
+        if (_dialogOpen || Content is not FrameworkElement { XamlRoot: { } root })
+        {
+            return false;
+        }
+
+        _dialogOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root,
+                RequestedTheme = DialogTheme.For(root),
+                Title = "确认通过外部链接启动游戏",
+                Content = new TextBlock
+                {
+                    TextWrapping = TextWrapping.Wrap,
+                    Text = $"外部链接请求启动「{prompt.GameName}」（配置：{prompt.ProfileName}，ID：{prompt.ProfileId}）。\n\n确认这是你主动触发的操作吗？",
+                },
+                PrimaryButtonText = "启动游戏",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        _rootLoaded = true;
+        if (_pendingExternalUri is { } pending)
+        {
+            _pendingExternalUri = null;
+            _ = HandleExternalUriAsync(pending);
+        }
+    }
+
+    /// <summary>处理冷启动或单实例转发来的 sparxie:// 链接；界面尚未加载完时暂存到 Loaded 后执行。</summary>
+    public void DispatchExternalUri(string rawUri)
+    {
+        if (!_rootLoaded)
+        {
+            _pendingExternalUri = rawUri;
+            return;
+        }
+
+        _ = HandleExternalUriAsync(rawUri);
+    }
+
+    private async Task HandleExternalUriAsync(string rawUri)
+    {
+        try
+        {
+            await _viewModel.HandleExternalUriAsync(rawUri);
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write($"处理外部协议失败：{rawUri}", ex);
+        }
     }
 
     /// <summary>首次启动注入类插件游戏前的提示：默认按钮是“取消”。</summary>

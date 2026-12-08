@@ -71,6 +71,23 @@ public sealed class MainWindowViewModel : ObservableObject
 
     public bool IsSettingsOpen => _settingsPanel.IsOpen;
 
+    /// <summary>处理外部 sparxie:// 协议：open 保持当前页面仅聚焦窗口；其余动作先收起设置抽屉并回到主页。</summary>
+    public Task<UrlProtocolOutcome> HandleExternalUriAsync(string rawUri)
+    {
+        if (UrlProtocol.TryParse(rawUri, out var command, out _) && command!.Action == UrlProtocolAction.Open)
+        {
+            return Task.FromResult(UrlProtocolOutcome.Opened);
+        }
+
+        _settingsPanel.Close();
+        if (CurrentPage != DesktopPage.Home)
+        {
+            ShowHome();
+        }
+
+        return Home.HandleExternalUriAsync(rawUri);
+    }
+
     private void ShowHome()
     {
         Profiles.Refresh();

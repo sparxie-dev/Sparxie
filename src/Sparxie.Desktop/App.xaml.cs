@@ -8,7 +8,9 @@ public partial class App : Application
 {
     public static Window? MainWindow { get; private set; }
 
+    private readonly object _activationGate = new();
     private Window? _window;
+    private string? _pendingActivationUri;
     private static SingleInstance? _singleInstance;
 
     /// <summary>开始退出时调用，提前释放单实例互斥体。</summary>
@@ -26,9 +28,10 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        // 同一目录已有实例在运行：通知它显示窗口，本进程直接退出。
-        _singleInstance = SingleInstance.TryAcquire(() =>
-            _window?.DispatcherQueue.TryEnqueue(() => (_window as MainWindow)?.BringToFront()));
+        var startupUri = UrlProtocol.FindUriArgument(GetCommandLineArguments(args));
+
+        // 同一会话已有实例在运行：通知它显示窗口（必要时转发 sparxie:// 链接），本进程直接退出。
+        _singleInstance = SingleInstance.TryAcquire(OnSecondInstanceActivated, startupUri);
         if (_singleInstance is null)
         {
             Environment.Exit(0);
@@ -46,6 +49,20 @@ public partial class App : Application
             DesktopLog.Write("配置加载失败", ex);
         }
 
+        // 便携目录移动后若已启用 URL 协议，静默刷新 HKCU 注册表里的可执行文件路径。
+        var urlProtocol = new UrlProtocolRegistrar();
+        try
+        {
+            if (urlProtocol.EnsureCurrentIfEnabled(data.Preferences.EnableUrlProtocol))
+            {
+                DesktopLog.Write($"已更新 sparxie:// 协议命令：{urlProtocol.GetRegisteredCommand()}");
+            }
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("同步 sparxie:// 协议注册失败", ex);
+        }
+
         GameDirectory.Reload(); // 先读出已确认的插件游戏，主页和 Profile 校验才认识它们
         var launcher = new LauncherService();
         var homeViewModel = new HomeViewModel(data, launcher);
@@ -54,7 +71,7 @@ public partial class App : Application
         var viewModel = new MainWindowViewModel(
             homeViewModel,
             new ProfileManagerViewModel(data),
-            new SettingsViewModel(data, updateCoordinator),
+            new SettingsViewModel(data, updateCoordinator, urlProtocol),
             settingsPanel);
         if (LaunchErrorInfo.FromConfigChanges(data.LoadChanges) is { } configProblem)
         {
@@ -71,8 +88,59 @@ public partial class App : Application
         }
 
         var window = new MainWindow(viewModel, launcher, updateCoordinator);
-        _window = window;
-        MainWindow = window;
+        string? initialUri;
+        lock (_activationGate)
+        {
+            _window = window;
+            MainWindow = window;
+            initialUri = _pendingActivationUri ?? startupUri;
+            _pendingActivationUri = null;
+        }
+
         window.Activate();
+        if (!string.IsNullOrEmpty(initialUri))
+        {
+            window.DispatchExternalUri(initialUri);
+        }
+    }
+
+    private void OnSecondInstanceActivated(string? uri)
+    {
+        MainWindow? window;
+        lock (_activationGate)
+        {
+            window = _window as MainWindow;
+            if (window is null)
+            {
+                if (!string.IsNullOrEmpty(uri))
+                {
+                    _pendingActivationUri = uri;
+                }
+
+                return;
+            }
+        }
+
+        window.DispatcherQueue.TryEnqueue(() =>
+        {
+            window.BringToFront();
+            if (!string.IsNullOrEmpty(uri))
+            {
+                window.DispatchExternalUri(uri);
+            }
+        });
+    }
+
+    private static IEnumerable<string> GetCommandLineArguments(LaunchActivatedEventArgs args)
+    {
+        foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+        {
+            yield return arg;
+        }
+
+        if (!string.IsNullOrWhiteSpace(args.Arguments))
+        {
+            yield return args.Arguments.Trim().Trim('"');
+        }
     }
 }

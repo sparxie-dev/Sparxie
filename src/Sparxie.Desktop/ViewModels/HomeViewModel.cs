@@ -10,7 +10,10 @@ public sealed class HomeViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
     private readonly LauncherService _launcher;
+    private readonly Func<GameProfile, Task>? _externalLaunchHandler;
+    private readonly Func<GameKey, bool>? _runningDetector;
     private readonly Services.GameBackgroundService _backgrounds = new();
+    private int _handlingExternalUri;
     private GameKey _selectedGame;
     private GameProfile? _selectedProfile;
     private string _statusMessage = "准备就绪";
@@ -37,10 +40,16 @@ public sealed class HomeViewModel : ObservableObject
     private int _refreshing;
     private string? _backgroundPath;
 
-    public HomeViewModel(DesktopDataService data, LauncherService launcher)
+    public HomeViewModel(
+        DesktopDataService data,
+        LauncherService launcher,
+        Func<GameProfile, Task>? externalLaunchHandler = null,
+        Func<GameKey, bool>? runningDetector = null)
     {
         _data = data;
         _launcher = launcher;
+        _externalLaunchHandler = externalLaunchHandler;
+        _runningDetector = runningDetector;
         Profiles = new ObservableCollection<ProfileListItemViewModel>();
         GameEntries = new ObservableCollection<GameEntryViewModel>();
         SelectGameCommand = new ParameterRelayCommand(SelectGame);
@@ -860,6 +869,129 @@ public sealed class HomeViewModel : ObservableObject
         {
             IsLaunching = false;
         }
+    }
+
+    /// <summary>外部 sparxie://launch/ 链接启动前的确认信息。</summary>
+    public sealed record ExternalLaunchPrompt(string ProfileId, string ProfileName, string GameName);
+
+    /// <summary>由界面层设置：外部链接启动前弹出确认框，返回是否继续；未设置时默认拒绝。</summary>
+    public Func<ExternalLaunchPrompt, Task<bool>>? ConfirmExternalLaunch { get; set; }
+
+    /// <summary>
+    /// 处理外部 sparxie:// 协议链接：校验链接与配置 ID，检查游戏是否已在运行，并在确认后启动。
+    /// </summary>
+    public async Task<UrlProtocolOutcome> HandleExternalUriAsync(string rawUri)
+    {
+        if (!UrlProtocol.TryParse(rawUri, out var command, out var parseError))
+        {
+            var text = rawUri ?? string.Empty;
+            var preview = text.Length > 200 ? text[..200] + "…" : text;
+            ShowStartupProblem(new LaunchErrorInfo(
+                "无法识别的外部链接",
+                "仅支持 sparxie://open 与 sparxie://launch/<配置ID>。",
+                $"{parseError}\n链接：{preview}"));
+            return UrlProtocolOutcome.InvalidUri;
+        }
+
+        if (command!.Action == UrlProtocolAction.Open)
+        {
+            return UrlProtocolOutcome.Opened;
+        }
+
+        if (Interlocked.Exchange(ref _handlingExternalUri, 1) == 1)
+        {
+            return UrlProtocolOutcome.Cancelled;
+        }
+
+        try
+        {
+            var profileId = command.ProfileId!;
+            var profile = _data.Config.Profiles.FirstOrDefault(item => string.Equals(item.Id, profileId, StringComparison.Ordinal));
+            if (profile is null)
+            {
+                ShowStartupProblem(new LaunchErrorInfo(
+                    "外部链接指定的配置不存在",
+                    "请检查链接里的配置 ID 是否正确，或在游戏设置中确认该配置仍存在。",
+                    $"配置 ID：{profileId}"));
+                return UrlProtocolOutcome.UnknownProfile;
+            }
+
+            if (AvailableGame(profile.Game) is not { } game)
+            {
+                ShowStartupProblem(new LaunchErrorInfo(
+                    "外部链接指定的游戏当前不可用",
+                    "该配置所属的第三方游戏插件未启用或已移除，请先在应用设置中启用对应插件。",
+                    $"配置 ID：{profile.Id}（游戏：{profile.Game}）"));
+                return UrlProtocolOutcome.UnknownProfile;
+            }
+
+            LaunchError = null;
+            SelectedGame = game;
+            ApplyProfile(profile);
+
+            if (await IsGameRunningAsync(game).ConfigureAwait(true))
+            {
+                StatusMessage = $"{profile.DisplayName} 已在运行";
+                return UrlProtocolOutcome.AlreadyRunning;
+            }
+
+            if (ConfirmExternalLaunch is not { } ask)
+            {
+                return UrlProtocolOutcome.Cancelled;
+            }
+
+            var prompt = new ExternalLaunchPrompt(profile.Id, profile.DisplayName, GameNames.Display(game));
+            if (!await ask(prompt).ConfigureAwait(true))
+            {
+                return UrlProtocolOutcome.Cancelled;
+            }
+
+            if (await IsGameRunningAsync(game).ConfigureAwait(true))
+            {
+                StatusMessage = $"{profile.DisplayName} 已在运行";
+                return UrlProtocolOutcome.AlreadyRunning;
+            }
+
+            SelectedGame = game;
+            ApplyProfile(profile);
+            if (_externalLaunchHandler is not null)
+            {
+                await _externalLaunchHandler(profile).ConfigureAwait(true);
+            }
+            else
+            {
+                await LaunchAsync().ConfigureAwait(true);
+            }
+
+            return UrlProtocolOutcome.Launched;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _handlingExternalUri, 0);
+        }
+    }
+
+    private async Task<bool> IsGameRunningAsync(GameKey game)
+    {
+        if (IsLaunching || _activeGames.Contains(game) || (_watchedProcess is not null && _watchedGame == game))
+        {
+            return true;
+        }
+
+        if (_runningDetector is not null)
+        {
+            return _runningDetector(game);
+        }
+
+        var processes = await Task.Run(() => GameProcessDetector.FindRunning(GameDirectory.ExeNames(game.Id))).ConfigureAwait(true);
+        var running = processes.Length > 0;
+        DisposeAll(processes);
+        if (running)
+        {
+            _ = RefreshGameProcessAsync();
+        }
+
+        return running;
     }
 
     /// <summary>首次启动注入类插件游戏的提示内容。</summary>

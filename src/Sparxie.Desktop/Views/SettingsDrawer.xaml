@@ -59,6 +59,18 @@
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource GlassCard}">
+                        <StackPanel Spacing="6">
+                            <ToggleSwitch Header="外部链接启动（sparxie://）"
+                                          IsOn="{Binding Settings.EnableUrlProtocol, Mode=TwoWay}" />
+                            <TextBlock Text="允许通过 sparxie://launch/&lt;配置ID&gt; 外部启动游戏，注册到当前用户（无需管理员权限），启动前会弹窗确认。"
+                                       Style="{StaticResource CaptionText}" />
+                            <TextBlock Text="{Binding Settings.UrlProtocolMessage}"
+                                       TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                       Visibility="{Binding Settings.HasUrlProtocolMessage, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource GlassCard}">
                         <StackPanel Spacing="4">
                             <ToggleSwitch Header="调试模式" IsOn="{Binding Settings.DebugMode, Mode=TwoWay}" />
                         </StackPanel>

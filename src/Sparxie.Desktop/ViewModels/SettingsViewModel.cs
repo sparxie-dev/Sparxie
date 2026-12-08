@@ -13,9 +13,12 @@ public sealed class SettingsViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
     private readonly UpdateCoordinator _updateCoordinator;
+    private readonly UrlProtocolRegistrar _urlProtocol;
     private int _closeBehaviorIndex;
     private int _afterLaunchIndex;
     private bool _debugMode;
+    private bool _enableUrlProtocol;
+    private string _urlProtocolMessage = string.Empty;
     private int _themeIndex;
     private bool _autoCheckUpdate;
     private int _updateChannelIndex;
@@ -25,13 +28,18 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _loading;
     private string _toolMessage = string.Empty;
 
-    public SettingsViewModel(DesktopDataService data, UpdateCoordinator? updateCoordinator = null)
+    public SettingsViewModel(
+        DesktopDataService data,
+        UpdateCoordinator? updateCoordinator = null,
+        UrlProtocolRegistrar? urlProtocol = null)
     {
         _data = data;
         _updateCoordinator = updateCoordinator ?? new UpdateCoordinator(data);
+        _urlProtocol = urlProtocol ?? new UrlProtocolRegistrar();
         _closeBehaviorIndex = (int)data.Preferences.ResolveCloseBehavior();
         _afterLaunchIndex = data.Preferences.ResolveAfterLaunch() == AfterLaunchBehavior.Minimize ? 1 : 0;
         _debugMode = data.Preferences.DebugMode;
+        _enableUrlProtocol = data.Preferences.EnableUrlProtocol;
         _themeIndex = ThemeNames.IndexOf(data.Preferences.Theme);
         _autoCheckUpdate = _updateCoordinator.AutoCheckUpdate;
         _updateChannelIndex = _updateCoordinator.CurrentChannel == UpdateChannel.Preview ? 1 : 0;
@@ -136,6 +144,55 @@ public sealed class SettingsViewModel : ObservableObject
             }
         }
     }
+
+    public bool EnableUrlProtocol
+    {
+        get => _enableUrlProtocol;
+        set
+        {
+            if (_enableUrlProtocol == value)
+            {
+                return;
+            }
+
+            try
+            {
+                if (value)
+                {
+                    _urlProtocol.Register();
+                }
+                else
+                {
+                    _urlProtocol.Unregister();
+                }
+
+                UrlProtocolMessage = string.Empty;
+                SetProperty(ref _enableUrlProtocol, value);
+                SaveNow();
+            }
+            catch (Exception ex)
+            {
+                DesktopLog.Write(value ? "注册 sparxie:// 协议失败" : "取消注册 sparxie:// 协议失败", ex);
+                UrlProtocolMessage = value ? $"注册协议失败：{ex.Message}" : $"取消注册失败：{ex.Message}";
+                // WinUI ToggleSwitch 触发 setter 前已切到新值；补发通知让开关恢复原状态。
+                OnPropertyChanged(nameof(EnableUrlProtocol));
+            }
+        }
+    }
+
+    public string UrlProtocolMessage
+    {
+        get => _urlProtocolMessage;
+        private set
+        {
+            if (SetProperty(ref _urlProtocolMessage, value))
+            {
+                OnPropertyChanged(nameof(HasUrlProtocolMessage));
+            }
+        }
+    }
+
+    public bool HasUrlProtocolMessage => UrlProtocolMessage.Length > 0;
 
     public string VersionText { get; } = "版本 " + (
         typeof(SettingsViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -322,6 +379,7 @@ public sealed class SettingsViewModel : ObservableObject
             _data.Preferences.CloseAction = ((CloseBehavior)_closeBehaviorIndex).ToString();
             _data.Preferences.AfterLaunch = CurrentAfterLaunch.ToString();
             _data.Preferences.DebugMode = _debugMode;
+            _data.Preferences.EnableUrlProtocol = _enableUrlProtocol;
             _data.Preferences.Theme = ThemeNames.FromIndex(_themeIndex);
             _data.SavePreferences();
             Saved?.Invoke();
