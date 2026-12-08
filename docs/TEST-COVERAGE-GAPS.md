@@ -1,8 +1,7 @@
-# Sparxie 测试覆盖缺口清单（2026-08-17 审计）
+# Sparxie 测试覆盖缺口清单
 
-依据启动器核心提取计划逐项审计。
-当前测试基线：124 通过（LauncherCore 29 / Config 26 / Zzz 16 / Broker 43 / HoyoAbi 10）。
-旧图形入口及其专属测试项目已从解决方案移除，后续新界面另行建立测试边界。
+依据启动器核心提取计划与桌面端演进逐项审计。
+当前离线测试基线：736 通过 / 0 失败（Config 366 / Desktop 175 / Broker 94 / LauncherCore 44 / SessionHost 22 / HoyoAbi 22 / Zzz 13）。
 
 ## 已由离线测试覆盖
 
@@ -13,23 +12,32 @@
 - Broker 受控 `--pipe-name` 参数生成、严格解析和拒绝未知参数；
 - `runas` 启动参数构造、连接超时与不通过环境变量传递管道名；
 - 会话事件按 SessionId 路由、终态关闭会话流、目标 FPS 范围和交互命令解析；
-- 真实 Broker/SessionHost 进程链路中的 Ping、会话启动与确定性失败终态。
+- 真实 Broker/SessionHost 进程链路中的 Ping、控制流握手、会话启动与确定性失败终态（含 `Hoyo不存在游戏失败路径` 确定性加固）。
 
-### Broker、配置、Runtime
+### Broker、SessionHost、配置与 Runtime
 
-- Broker 单控制流、控制端断连、空闲退出和活动 Host 收尾契约；
-- 配置损坏备份恢复、原子保存、目录错误、路径往返和发布凭据审计；
+- Broker 单控制流、控制端断连、空闲退出、活动 Host 收尾与 `SessionHost` 建连前退出/Running 前后流中断时的 `HostCrashed*` 上报及互斥槽位释放；
+- `SessionHost` 只处置本次会话创建的进程、Running 前 `Install`/`PostInstall` 失败清理，以及绝不终止外部无关进程或已存在的同名游戏进程；
+- `PreRunningJob` 句柄不可继承、嵌套 Job 边界、`ReleaseKillOnClose` 撤销与 `Dispose` 幂等清理；
+- 便携自包含目录与壳启动器 `app-<版本>` 目录配置解析（读写邻近 `config.json`，不依赖当前工作目录，不落 `AppData`）；
+- 配置损坏备份恢复、原子保存、目录错误、路径往返、注册表三方还原与发布凭据审计；
+- 完整脱敏诊断包敏感项审计（排除 `config.json`、`config.invalid-*`、`config.repaired-*`、`plugin-trust.json`、`recovery/`、`plugin-data/`、`diagnostics/` 与非 `.log` 文件，脱敏用户路径、盘符完整路径与 Bearer/键值对凭据）；
 - 固定 ZZZ Runtime 清单的版本、资产名、SHA-256、DLL 清单与 ZIP 发布审计；
-- ZZZ 恢复记录、配置读写和 Runtime 清单；
+- ZZZ 恢复记录、配置读写、移动端布局跨 UID 导出/合并覆盖与 Runtime 清单；
+- 多源自动更新、镜像故障转移、SHA-256 校验与插件导入/信任/远程 URL 策略；
 - HoyoTouchCore C ABI 导出与 .NET P/Invoke 冒烟。
+
+### WinUI 3 桌面端无头 ViewModel 与服务
+
+- `HomeViewModel`：游戏/配置偏好持久化与旧版键迁移、EXE 路径缺失/非法本地化文案、会话运行中/Steam 等待取消/外部运行进程检测与退出恢复、绝区零运行中热切换布局状态；
+- `SettingsViewModel`：关闭行为/启动后行为/主题/调试模式/更新偏好的自动保存、越界序号忽略与手动检查更新状态；
+- `AccentColorExtractor`：纯色主色提取与饱和度规整、暗图/亮图明度保留、无彩色与损坏/缺失文件回退、`WithSv` 全色相派生；
+- `GameBackgroundService`：官方背景与图标本地缓存命中/过滤、动态背景视频原子落盘、离线回退旧缓存、插件远端下载大小上限（含 `Content-Length`/流式超限与 `MaxApiBytes`）/非图片/内网跳转拦截，以及主页构造期同步加载缓存背景回归；
+- `ProfileManagerViewModel`、`PluginsViewModel`、非规范宿主机 `%TEMP%` ACL 下的目录可写探测与插件权限拒绝。
 
 ## 离线缺口
 
-- 自包含目录直接运行 Desktop 并读取同目录 `config.json`；
-- 完整诊断包敏感项审计（`config.invalid-*`、凭据、路径组合）；
-- Broker 只处置本次 SessionHost 创建的进程；
-- 句柄继承、外部/嵌套 Job、Running 前转换失败等极端进程边界；
-- 新界面（如后续恢复）自身的交互、布局、DPI 与触屏覆盖。
+无（原离线可补项均已覆盖；桌面端实际渲染布局、真实 DPI 与触屏交互归入下方实机验证清单）。
 
 ## 只能由真实 Runtime 或实机证明
 
@@ -41,6 +49,7 @@
 - ZZZ 各配置切换阶段恢复回滚；
 - 三款游戏 Running 前/后 Host 强杀语义；
 - 临时 Job 对真实游戏启动链与反作弊的影响；
+- 桌面端实机触屏操作、高 DPI 缩放、窄窗与真机视觉布局验收；
 - 六个首版发布阻塞安装（原神/星铁/ZZZ × 国服/国际服正式服）；
 - 国服/国际服组合并行验收。
 
@@ -52,5 +61,5 @@
 
 ## 跟踪方式
 
-- 离线可补项：进入后续迭代待办，按价值排序；
-- 实机项：阻塞首版发布，需真实游戏环境逐项验收。
+- 离线测试：随每次构建运行全量 `dotnet test Sparxie.slnx`，要求 100% 通过；
+- 实机项：阻塞首版发布，需真实游戏与触屏设备环境逐项验收。

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Grpc.Core;
 using Grpc.Net.Client;
+using Sparxie.Contracts.Errors;
 using Sparxie.Contracts.Rpc;
 using Sparxie.Infrastructure.Rpc;
 
@@ -8,7 +10,7 @@ namespace Sparxie.Broker.Sessions;
 /// <summary>
 /// Broker 侧的 Host 会话客户端：连接 Host 私有管道，建立 Connect 双向流，
 /// 把 Host 事件交给注册表处理器，并下发 Broker 收到的命令。
-/// Host 崩溃（流中断且未正常退出）时按最后状态发布 HostCrashed 事件。
+/// Host 崩溃（流中断或未达终态即关闭）时按最后状态发布 HostCrashed 事件。
 /// </summary>
 public sealed class HostSession : IAsyncDisposable
 {
@@ -19,8 +21,7 @@ public sealed class HostSession : IAsyncDisposable
     private AsyncDuplexStreamingCall<HostCommand, HostEvent>? _call;
     private Task? _receiveTask;
     private volatile string _lastState = string.Empty;
-    private volatile bool _gracefulExit;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public HostSession(string sessionId, string pipeName, string game, Action<HostEvent> onHostEvent)
     {
@@ -36,51 +37,100 @@ public sealed class HostSession : IAsyncDisposable
 
     public string LastState => _lastState;
 
-    /// <summary>连接 Host 管道并启动双向流；Host 尚未就绪时轮询重试。</summary>
-    public async Task ConnectAsync(CancellationToken cancellationToken)
+    /// <summary>连接 Host 管道并启动双向流；Host 尚未就绪时轮询重试，Host 提前退出时立刻中止。</summary>
+    public async Task ConnectAsync(CancellationToken cancellationToken, Process? hostProcess = null)
     {
-        Exception? lastError = null;
-        for (var attempt = 0; attempt < 120 && !cancellationToken.IsCancellationRequested; attempt++)
+        using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var exitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var watchTask = hostProcess is not null ? WatchHostExitAsync(hostProcess, exitCts, watchCts.Token) : null;
+
+        try
         {
-            try
+            Exception? lastError = null;
+            for (var attempt = 0; attempt < 120 && !exitCts.IsCancellationRequested; attempt++)
             {
-                // gRPC 双向流创建是惰性连接：先探测管道可达，失败则重试，
-                // 避免流创建成功后因管道未就绪而静默失败。
-                using (var probe = await new NamedPipesConnectionFactory(_pipeName).ConnectAsync(cancellationToken).ConfigureAwait(false))
+                try
                 {
+                    if (hostProcess is { HasExited: true })
+                    {
+                        throw new InvalidOperationException($"SessionHost 已提前退出 (exitCode={hostProcess.ExitCode})");
+                    }
+
+                    // gRPC 双向流创建是惰性连接：带超时探测管道可达，避免 Host 提前退出时无限阻塞。
+                    using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(exitCts.Token);
+                    probeCts.CancelAfter(TimeSpan.FromMilliseconds(500));
+                    using (var probe = await new NamedPipesConnectionFactory(_pipeName).ConnectAsync(probeCts.Token).ConfigureAwait(false))
+                    {
+                    }
+
+                    var handler = new SocketsHttpHandler
+                    {
+                        ConnectCallback = (_, ct) => new NamedPipesConnectionFactory(_pipeName).ConnectAsync(ct),
+                    };
+                    _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
+                    {
+                        HttpHandler = handler,
+                    });
+
+                    var client = new SparxieHost.SparxieHostClient(_channel);
+                    _call = client.Connect(cancellationToken: cancellationToken);
+
+                    _receiveTask = ReceiveLoopAsync(cancellationToken);
+                    return;
                 }
-
-                var handler = new SocketsHttpHandler
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    ConnectCallback = (_, ct) => new NamedPipesConnectionFactory(_pipeName).ConnectAsync(ct),
-                };
-                _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
-                {
-                    HttpHandler = handler,
-                });
-
-                var client = new SparxieHost.SparxieHostClient(_channel);
-                _call = client.Connect(cancellationToken: cancellationToken);
-
-                _receiveTask = ReceiveLoopAsync(cancellationToken);
-                return;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-                if (attempt < 119)
-                {
-                    await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+                    throw;
                 }
+                catch (Exception ex) when (hostProcess is { HasExited: true })
+                {
+                    throw new InvalidOperationException($"SessionHost 已提前退出 (exitCode={hostProcess.ExitCode})", ex);
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    if (attempt < 119)
+                    {
+                        try
+                        {
+                            await Task.Delay(250, exitCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (hostProcess is { HasExited: true })
+                        {
+                            throw new InvalidOperationException($"SessionHost 已提前退出 (exitCode={hostProcess.ExitCode})");
+                        }
+                    }
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (hostProcess is { HasExited: true })
+            {
+                throw new InvalidOperationException($"SessionHost 已提前退出 (exitCode={hostProcess.ExitCode})", lastError);
+            }
+
+            throw new TimeoutException("连接 SessionHost 超时", lastError);
+        }
+        finally
+        {
+            watchCts.Cancel();
+            if (watchTask is not null)
+            {
+                await watchTask.ConfigureAwait(false);
             }
         }
+    }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        throw new TimeoutException("连接 SessionHost 超时", lastError);
+    private static async Task WatchHostExitAsync(Process hostProcess, CancellationTokenSource exitCts, CancellationToken watchToken)
+    {
+        try
+        {
+            await hostProcess.WaitForExitAsync(watchToken).ConfigureAwait(false);
+            exitCts.Cancel();
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     public async Task SendCommandAsync(HostCommand command, CancellationToken cancellationToken)
@@ -102,8 +152,6 @@ public sealed class HostSession : IAsyncDisposable
                 _lastState = ev.State;
                 _onHostEvent(ev);
             }
-
-            _gracefulExit = true;
         }
         catch (Exception)
         {
@@ -120,14 +168,15 @@ public sealed class HostSession : IAsyncDisposable
                 // 管道已断开
             }
 
-            if (!_gracefulExit && _lastState is not ("Exited" or "Failed"))
+            if (!_disposed && _lastState is not ("Exited" or "Failed"))
             {
+                var afterRunning = _lastState == "Running";
                 _onHostEvent(new HostEvent
                 {
                     SessionId = SessionId,
-                    State = _lastState == "Running" ? "HostCrashedAfterRunning" : "HostCrashedBeforeRunning",
-                    Stage = 0,
-                    ErrorCode = 0,
+                    State = afterRunning ? "HostCrashedAfterRunning" : "HostCrashedBeforeRunning",
+                    Stage = (int)StageCode.HostFault,
+                    ErrorCode = (int)(afterRunning ? ErrorCode.HostCrashedAfterRunning : ErrorCode.HostCrashedBeforeRunning),
                     Message = "SessionHost 异常退出",
                 });
             }

@@ -119,20 +119,27 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
     {
         var client = CreateClient();
         var events = new List<SessionEvent>();
+        var terminal = new TaskCompletionSource<SessionEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var stream = client.StreamEvents(new StreamEventsRequest
+        {
+            ProtocolVersion = RpcContract.ProtocolVersion,
+            RequestId = Guid.NewGuid().ToString("N"),
+        }, cancellationToken: cts.Token);
+        await stream.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(5));
         var eventTask = Task.Run(async () =>
         {
-            var stream = client.StreamEvents(new StreamEventsRequest
-            {
-                ProtocolVersion = RpcContract.ProtocolVersion,
-                RequestId = Guid.NewGuid().ToString("N"),
-            }, cancellationToken: cts.Token);
             await foreach (var ev in stream.ResponseStream.ReadAllAsync(cts.Token))
             {
                 lock (events)
                 {
                     events.Add(ev);
+                }
+
+                if (ev.State is "Exited" or "Failed")
+                {
+                    terminal.TrySetResult(ev);
                 }
             }
         });
@@ -163,19 +170,7 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
         Assert.False(string.IsNullOrWhiteSpace(response.SessionId));
 
         // 等待 Host 完成会话（EXE 不存在 → Failed 事件），保证后台连接完成且 Host 正常退出
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-        while (DateTime.UtcNow < deadline)
-        {
-            lock (events)
-            {
-                if (events.Any(e => e.State is "Exited" or "Failed"))
-                {
-                    break;
-                }
-            }
-
-            await Task.Delay(100);
-        }
+        await terminal.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
         List<SessionEvent> snapshot;
         lock (events)
@@ -188,13 +183,12 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
 
         // 会话结束事件到达后，Host 应自行退出（StopApplication）
         var hostDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (DateTime.UtcNow < hostDeadline
-               && Process.GetProcessesByName("Sparxie.SessionHost").Length > 0)
+        while (DateTime.UtcNow < hostDeadline && HasRunningSessionHosts())
         {
-            await Task.Delay(200);
+            await Task.Delay(100);
         }
 
-        Assert.Empty(Process.GetProcessesByName("Sparxie.SessionHost"));
+        Assert.False(HasRunningSessionHosts());
 
         cts.Cancel();
         try
@@ -269,20 +263,27 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
         {
             var client = CreateClient();
             var events = new List<SessionEvent>();
+            var terminal = new TaskCompletionSource<SessionEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var stream = client.StreamEvents(new StreamEventsRequest
+            {
+                ProtocolVersion = RpcContract.ProtocolVersion,
+                RequestId = Guid.NewGuid().ToString("N"),
+            }, cancellationToken: cts.Token);
+            await stream.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(5));
             var eventTask = Task.Run(async () =>
             {
-                var stream = client.StreamEvents(new StreamEventsRequest
-                {
-                    ProtocolVersion = RpcContract.ProtocolVersion,
-                    RequestId = Guid.NewGuid().ToString("N"),
-                }, cancellationToken: cts.Token);
                 await foreach (var ev in stream.ResponseStream.ReadAllAsync(cts.Token))
                 {
                     lock (events)
                     {
                         events.Add(ev);
+                    }
+
+                    if (ev.State is "Failed" or "Exited")
+                    {
+                        terminal.TrySetResult(ev);
                     }
                 }
             });
@@ -312,19 +313,7 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
             Assert.True(response.Accepted);
 
             // 等待事件流出现 Failed(GameAlreadyRunning)
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-            while (DateTime.UtcNow < deadline)
-            {
-                lock (events)
-                {
-                    if (events.Any(e => e.State is "Failed" or "Exited"))
-                    {
-                        break;
-                    }
-                }
-
-                await Task.Delay(100);
-            }
+            await terminal.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
             List<SessionEvent> snapshot;
             lock (events)
@@ -334,6 +323,8 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
 
             Assert.Contains(snapshot, e => e.State == "Failed"
                 && e.ErrorCode == (int)ErrorCode.GameAlreadyRunning);
+            // Broker/SessionHost 绝不得结束非本次会话创建的已有游戏进程
+            Assert.False(game.HasExited);
 
             cts.Cancel();
             try
@@ -369,21 +360,22 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
     public async Task 同款游戏第二会话被拒绝()
     {
         var client = CreateClient();
-        var events = new List<SessionEvent>();
+        var terminal = new TaskCompletionSource<SessionEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var stream = client.StreamEvents(new StreamEventsRequest
+        {
+            ProtocolVersion = RpcContract.ProtocolVersion,
+            RequestId = Guid.NewGuid().ToString("N"),
+        }, cancellationToken: cts.Token);
+        await stream.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(5));
         var eventTask = Task.Run(async () =>
         {
-            var stream = client.StreamEvents(new StreamEventsRequest
-            {
-                ProtocolVersion = RpcContract.ProtocolVersion,
-                RequestId = Guid.NewGuid().ToString("N"),
-            }, cancellationToken: cts.Token);
             await foreach (var ev in stream.ResponseStream.ReadAllAsync(cts.Token))
             {
-                lock (events)
+                if (ev.State is "Failed" or "Exited")
                 {
-                    events.Add(ev);
+                    terminal.TrySetResult(ev);
                 }
             }
         });
@@ -438,19 +430,7 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
         Assert.Equal((int)ErrorCode.MutexConflict, second.ErrorCode);
 
         // 等第一个会话结束，避免残留 Host
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-        while (DateTime.UtcNow < deadline)
-        {
-            lock (events)
-            {
-                if (events.Any(e => e.State is "Failed" or "Exited"))
-                {
-                    break;
-                }
-            }
-
-            await Task.Delay(100);
-        }
+        await terminal.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
         cts.Cancel();
         try
@@ -470,20 +450,26 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
     {
         var client = CreateClient();
         var events = new List<SessionEvent>();
+        var allFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var stream = client.StreamEvents(new StreamEventsRequest
+        {
+            ProtocolVersion = RpcContract.ProtocolVersion,
+            RequestId = Guid.NewGuid().ToString("N"),
+        }, cancellationToken: cts.Token);
+        await stream.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(5));
         var eventTask = Task.Run(async () =>
         {
-            var stream = client.StreamEvents(new StreamEventsRequest
-            {
-                ProtocolVersion = RpcContract.ProtocolVersion,
-                RequestId = Guid.NewGuid().ToString("N"),
-            }, cancellationToken: cts.Token);
             await foreach (var ev in stream.ResponseStream.ReadAllAsync(cts.Token))
             {
                 lock (events)
                 {
                     events.Add(ev);
+                    if (events.Where(e => e.State == "Failed").Select(e => e.SessionId).Distinct().Count() >= 3)
+                    {
+                        allFailed.TrySetResult();
+                    }
                 }
             }
         });
@@ -536,21 +522,7 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
         }
 
         // 等待三个会话都结束（EXE 不存在 → 各自 Failed），验证互不干扰且各自独立收尾
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
-        while (DateTime.UtcNow < deadline)
-        {
-            lock (events)
-            {
-                var failedIds = events.Where(e => e.State == "Failed")
-                    .Select(e => e.SessionId).ToHashSet();
-                if (failedIds.Count >= 3)
-                {
-                    break;
-                }
-            }
-
-            await Task.Delay(100);
-        }
+        await allFailed.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
         List<SessionEvent> snapshot;
         lock (events)
@@ -573,5 +545,16 @@ public sealed class BrokerPipeIntegrationTests : IAsyncLifetime
         catch (Grpc.Core.RpcException)
         {
         }
+    }
+
+    private static bool HasRunningSessionHosts()
+    {
+        var hosts = Process.GetProcessesByName("Sparxie.SessionHost");
+        foreach (var host in hosts)
+        {
+            host.Dispose();
+        }
+
+        return hosts.Length > 0;
     }
 }

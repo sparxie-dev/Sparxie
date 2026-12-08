@@ -16,6 +16,8 @@ namespace Broker.Tests;
 public sealed class HostPipelineIntegrationTests : IAsyncLifetime
 {
     private Process? _brokerProcess;
+    private readonly System.Text.StringBuilder _brokerOutput = new();
+    private readonly object _outputLock = new();
     private readonly string _brokerPipe = $"sparxie-pipe-{Guid.NewGuid():N}";
     private readonly string _missingGamePath = Path.Combine(
         Path.GetTempPath(), "sparxie-missinggame", Guid.NewGuid().ToString("N"), "StarRail.exe");
@@ -39,8 +41,34 @@ public sealed class HostPipelineIntegrationTests : IAsyncLifetime
         psi.Environment["SPARXIE_PIPE_NAME"] = _brokerPipe;
         _brokerProcess = Process.Start(psi);
         Assert.NotNull(_brokerProcess);
+        // 异步排空标准输出/错误，避免管道缓冲区写满死锁，同时保留失败诊断上下文。
+        _brokerProcess.OutputDataReceived += (_, e) => AppendBrokerOutput("OUT", e.Data);
+        _brokerProcess.ErrorDataReceived += (_, e) => AppendBrokerOutput("ERR", e.Data);
+        _brokerProcess.BeginOutputReadLine();
+        _brokerProcess.BeginErrorReadLine();
 
         return Task.CompletedTask;
+    }
+
+    private void AppendBrokerOutput(string kind, string? line)
+    {
+        if (line is null)
+        {
+            return;
+        }
+
+        lock (_outputLock)
+        {
+            _brokerOutput.Append('[').Append(kind).Append("] ").AppendLine(line);
+        }
+    }
+
+    private string ReadBrokerOutput()
+    {
+        lock (_outputLock)
+        {
+            return _brokerOutput.ToString();
+        }
     }
 
     public async Task DisposeAsync()
@@ -60,18 +88,25 @@ public sealed class HostPipelineIntegrationTests : IAsyncLifetime
     public async Task Hoyo不存在游戏失败路径事件流到达Failed()
     {
         var client = CreateBrokerClient();
+
+        // 1) 先用 Ping 等 Broker 管道完全就绪，避免 StreamEvents 在冷启动期间连不上或与 StartSession 竞态。
+        await WaitForBrokerReadyAsync(client, TimeSpan.FromSeconds(30));
+
         var events = new List<SessionEvent>();
         var failedEvent = new TaskCompletionSource<SessionEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // 事件流使用独立总体兜底超时，不能与 Broker 冷启动重试共享预算。
+        // 2) 同步发起 StreamEvents 并等待响应头，确保 Broker 已登记控制流后再发 StartSession，
+        //    彻底消除“Host 快速失败时控制流尚未就绪导致 Broker 空闲退出”的竞态。
         using var eventCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var stream = client.StreamEvents(new StreamEventsRequest
+        {
+            ProtocolVersion = RpcContract.ProtocolVersion,
+            RequestId = Guid.NewGuid().ToString("N"),
+        }, cancellationToken: eventCts.Token);
+        await stream.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(10));
+
         var eventTask = Task.Run(async () =>
         {
-            var stream = client.StreamEvents(new StreamEventsRequest
-            {
-                ProtocolVersion = RpcContract.ProtocolVersion,
-                RequestId = Guid.NewGuid().ToString("N"),
-            }, cancellationToken: eventCts.Token);
             await foreach (var ev in stream.ResponseStream.ReadAllAsync(eventCts.Token))
             {
                 lock (events)
@@ -86,55 +121,37 @@ public sealed class HostPipelineIntegrationTests : IAsyncLifetime
             }
         });
 
-        // Broker 冷启动单独给足 30 秒轮询窗口。
-        using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        StartSessionResponse startResponse = null!;
-        Exception? lastError = null;
-        for (var i = 0; i < 120 && startResponse is null && !startCts.IsCancellationRequested; i++)
+        // 3) Broker 已就绪且控制流已建立，直接发 StartSession。
+        var startResponse = await client.StartSessionAsync(new StartSessionRequest
         {
-            try
+            ProtocolVersion = RpcContract.ProtocolVersion,
+            RequestId = Guid.NewGuid().ToString("N"),
+            Profile = new ProfileSnapshot
             {
-                startResponse = await client.StartSessionAsync(new StartSessionRequest
+                ProfileId = "p1",
+                DisplayName = "不存在的星铁",
+                Game = "starRail",
+                // Broker 只校验白名单文件名；文件存在性由真实 SessionHost 校验，
+                // 因此这里可以稳定覆盖 Broker → Host → Failed 的完整转发链路，
+                // 而不进入耗时不确定的 native bootstrap 扫描。
+                ExecutablePath = _missingGamePath,
+                Hoyo = new HoyoSettings
                 {
-                    ProtocolVersion = RpcContract.ProtocolVersion,
-                    RequestId = Guid.NewGuid().ToString("N"),
-                    Profile = new ProfileSnapshot
-                    {
-                        ProfileId = "p1",
-                        DisplayName = "不存在的星铁",
-                        Game = "starRail",
-                        // Broker 只校验白名单文件名；文件存在性由真实 SessionHost 校验，
-                        // 因此这里可以稳定覆盖 Broker → Host → Failed 的完整转发链路，
-                        // 而不进入耗时不确定的 native bootstrap 扫描。
-                        ExecutablePath = _missingGamePath,
-                        Hoyo = new HoyoSettings
-                        {
-                            FpsUnlockEnabled = true,
-                            TargetFps = 120,
-                            BackgroundFps = 10,
-                            ProcessPriority = "normal",
-                            GenshinPreset30Fps = 60,
-                            GenshinPreset60Fps = 1000,
-                            GenshinTouchUiScalePercent = 400,
-                        },
-                    },
-                }, cancellationToken: startCts.Token);
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-                if (!startCts.IsCancellationRequested)
-                {
-                    await Task.Delay(250);
-                }
-            }
-        }
+                    FpsUnlockEnabled = true,
+                    TargetFps = 120,
+                    BackgroundFps = 10,
+                    ProcessPriority = "normal",
+                    GenshinPreset30Fps = 60,
+                    GenshinPreset60Fps = 1000,
+                    GenshinTouchUiScalePercent = 400,
+                },
+            },
+        }, cancellationToken: eventCts.Token);
 
-        Assert.NotNull(startResponse);
-        Assert.True(startResponse.Accepted, lastError?.Message);
+        Assert.True(startResponse.Accepted, startResponse.Message);
 
-        // 缺失 EXE 应在 SessionHost Validation 阶段确定性地产生 Failed。
-        var completed = await Task.WhenAny(failedEvent.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+        // 缺失 EXE 应在 SessionHost Validation 阶段确定性地产生 Failed；若事件流意外提前结束则立即感知而非空等 30 秒。
+        var winner = await Task.WhenAny(failedEvent.Task, eventTask, Task.Delay(TimeSpan.FromSeconds(30)));
 
         List<SessionEvent> snapshot;
         lock (events)
@@ -143,6 +160,7 @@ public sealed class HostPipelineIntegrationTests : IAsyncLifetime
         }
 
         eventCts.Cancel();
+        Exception? streamError = null;
         try
         {
             await eventTask;
@@ -150,18 +168,55 @@ public sealed class HostPipelineIntegrationTests : IAsyncLifetime
         catch (OperationCanceledException)
         {
         }
-        catch (RpcException)
+        catch (RpcException ex) when (ex.StatusCode == StatusCode.Cancelled)
         {
+        }
+        catch (Exception ex)
+        {
+            streamError = ex;
         }
 
         var states = string.Join(" → ", snapshot.Select(e => e.State));
-        Assert.True(completed == failedEvent.Task, $"30 秒内未收到 Failed，实际事件: {states}");
+        Assert.True(
+            winner == failedEvent.Task,
+            $"未收到 Failed（实际事件: {states}，streamError: {streamError?.Message}，brokerExited: {_brokerProcess?.HasExited}，brokerOutput: {ReadBrokerOutput()}）");
 
         var failed = await failedEvent.Task;
         Assert.Equal((int)StageCode.Validation, failed.Stage);
         Assert.Equal((int)ErrorCode.ExecutableNotFound, failed.ErrorCode);
         Assert.Contains(snapshot, e => e.State == "Failed");
         Assert.DoesNotContain(snapshot, e => e.State is "Starting" or "Running" or "Exited");
+    }
+
+    private async Task WaitForBrokerReadyAsync(SparxieBroker.SparxieBrokerClient client, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        Exception? lastError = null;
+        while (!cts.IsCancellationRequested)
+        {
+            if (_brokerProcess!.HasExited)
+            {
+                Assert.Fail($"Broker 在就绪前已退出 (exitCode={_brokerProcess.ExitCode})：{ReadBrokerOutput()}");
+            }
+            try
+            {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(2));
+                await client.PingAsync(new PingRequest
+                {
+                    ProtocolVersion = RpcContract.ProtocolVersion,
+                    RequestId = Guid.NewGuid().ToString("N"),
+                }, cancellationToken: attemptCts.Token);
+                return;
+            }
+            catch (Exception ex) when (!cts.IsCancellationRequested)
+            {
+                lastError = ex;
+                await Task.Delay(100, cts.Token);
+            }
+        }
+
+        throw new TimeoutException($"Broker 在 {timeout} 内未就绪: {lastError?.Message}\n{ReadBrokerOutput()}");
     }
 
     private SparxieBroker.SparxieBrokerClient CreateBrokerClient()

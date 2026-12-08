@@ -1,5 +1,3 @@
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Sparxie.Desktop.ViewModels;
 using Sparxie.Infrastructure.Plugins;
 
@@ -9,22 +7,20 @@ namespace Desktop.Tests;
 public sealed class PluginImportDeniedTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "sparxie-import-denied-" + Guid.NewGuid().ToString("N"));
-    private FileSystemAccessRule? _deny;
+    private bool _denied;
 
     public void Dispose()
     {
-        if (_deny is not null && OperatingSystem.IsWindows())
+        if (_denied && OperatingSystem.IsWindows())
         {
-            var security = new DirectoryInfo(_root).GetAccessControl();
-            security.RemoveAccessRuleAll(_deny);
-            new DirectoryInfo(_root).SetAccessControl(security);
+            TestDirectoryAcl.RestoreFullControl(_root);
         }
 
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
     [Fact]
-    public void 数据目录不可写_一开始就提示权限_不解压不留暂存()
+    public async Task 数据目录不可写_一开始就提示权限_不解压不留暂存()
     {
         if (!OperatingSystem.IsWindows()) { return; }
 
@@ -35,16 +31,13 @@ public sealed class PluginImportDeniedTests : IDisposable
             """{ "id": "ext.acme.denied", "displayName": "拒绝", "abiMajor": 1, "exeNames": ["D.exe"], "caps": [] }""");
         File.WriteAllText(Path.Combine(source, "module.dll"), "dll");
 
-        var security = new DirectoryInfo(_root).GetAccessControl();
-        _deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateDirectories | FileSystemRights.CreateFiles,
-            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny);
-        security.AddAccessRule(_deny);
-        new DirectoryInfo(_root).SetAccessControl(security);
+        TestDirectoryAcl.DenyWrite(_root);
+        _denied = true;
 
         var trust = new PluginTrustStore(Path.Combine(Path.GetTempPath(), "denied-trust-" + Guid.NewGuid().ToString("N") + ".json"));
         var vm = new PluginsViewModel(new PluginCatalog(Path.Combine(_root, "plugins"), trust), trust, _root);
 
-        vm.ImportAsync(source).GetAwaiter().GetResult();
+        await vm.ImportAsync(source);
 
         Assert.Contains("没有权限", vm.Message);
         Assert.Contains("管理员", vm.Message);

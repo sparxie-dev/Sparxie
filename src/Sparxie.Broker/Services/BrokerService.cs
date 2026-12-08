@@ -77,9 +77,10 @@ public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
         var sessionId = Guid.NewGuid().ToString("N");
         var pipeName = HostEnvironment.PipeNameFor(sessionId);
 
+        System.Diagnostics.Process hostProcess;
         try
         {
-            SessionLauncher.Launch(sessionId, request.Profile);
+            hostProcess = SessionLauncher.Launch(sessionId, request.Profile);
         }
         catch (Exception ex)
         {
@@ -93,8 +94,29 @@ public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
         _logger.LogInformation("StartSession 已接受: profile={ProfileId} session={SessionId}",
             request.Profile.ProfileId, sessionId);
 
-        // 后台连接 Host 私有管道
-        _ = Task.Run(() => hostSession.ConnectAsync(CancellationToken.None));
+        // 后台连接 Host 私有管道；若 Host 在建连前退出/崩溃，立即发布 HostCrashedBeforeRunning 并释放互斥槽位。
+        _ = Task.Run(async () =>
+        {
+            using (hostProcess)
+            {
+                try
+                {
+                    await hostSession.ConnectAsync(CancellationToken.None, hostProcess).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "连接 SessionHost 失败: session={SessionId}", sessionId);
+                    HandleHostEvent(new HostEvent
+                    {
+                        SessionId = sessionId,
+                        State = "HostCrashedBeforeRunning",
+                        Stage = (int)StageCode.HostFault,
+                        ErrorCode = (int)ErrorCode.HostCrashedBeforeRunning,
+                        Message = $"SessionHost 启动后未能建立连接: {ex.Message}",
+                    });
+                }
+            }
+        });
 
         return Task.FromResult(new StartSessionResponse
         {
@@ -314,6 +336,8 @@ public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
 
         try
         {
+            // 立即下发响应头，让调用端可确定性确认控制流已就绪再发 StartSession，避免竞态触发空闲退出。
+            await context.WriteResponseHeadersAsync(Metadata.Empty).ConfigureAwait(false);
             await foreach (var ev in _registry.Events.ReadAllAsync(context.CancellationToken).ConfigureAwait(false))
             {
                 await responseStream.WriteAsync(ev).ConfigureAwait(false);

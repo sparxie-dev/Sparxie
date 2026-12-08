@@ -59,6 +59,10 @@ public sealed class EndfieldPluginEndToEndTests : IAsyncLifetime
         psi.Environment["SPARXIE_PIPE_NAME"] = _brokerPipe;
         _broker = Process.Start(psi);
         Assert.NotNull(_broker);
+        _broker.OutputDataReceived += (_, _) => { };
+        _broker.ErrorDataReceived += (_, _) => { };
+        _broker.BeginOutputReadLine();
+        _broker.BeginErrorReadLine();
         return Task.CompletedTask;
     }
 
@@ -90,14 +94,17 @@ public sealed class EndfieldPluginEndToEndTests : IAsyncLifetime
         if (_skipped) { return; }
 
         var client = CreateClient();
+        await WaitForBrokerReadyAsync(client);
+
         var events = new List<SessionEvent>();
         var failed = new TaskCompletionSource<SessionEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        var call = client.StreamEvents(new StreamEventsRequest { ProtocolVersion = RpcContract.ProtocolVersion, RequestId = Guid.NewGuid().ToString("N") }, cancellationToken: cts.Token);
+        await call.ResponseHeadersAsync.WaitAsync(TimeSpan.FromSeconds(10));
         var stream = Task.Run(async () =>
         {
             try
             {
-                var call = client.StreamEvents(new StreamEventsRequest { ProtocolVersion = RpcContract.ProtocolVersion, RequestId = Guid.NewGuid().ToString("N") }, cancellationToken: cts.Token);
                 await foreach (var ev in call.ResponseStream.ReadAllAsync(cts.Token))
                 {
                     lock (events) { events.Add(ev); }
@@ -162,6 +169,37 @@ public sealed class EndfieldPluginEndToEndTests : IAsyncLifetime
         var response = await StartAsync(CreateClient(), Path.Combine(_gameDir!, "Other.exe"), "{}");
 
         Assert.False(response.Accepted);
+    }
+
+    private async Task WaitForBrokerReadyAsync(SparxieBroker.SparxieBrokerClient client)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Exception? last = null;
+        while (!cts.IsCancellationRequested)
+        {
+            if (_broker!.HasExited)
+            {
+                Assert.Fail($"Broker 提前退出 (exitCode={_broker.ExitCode})");
+            }
+            try
+            {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(2));
+                await client.PingAsync(new PingRequest
+                {
+                    ProtocolVersion = RpcContract.ProtocolVersion,
+                    RequestId = Guid.NewGuid().ToString("N"),
+                }, cancellationToken: attemptCts.Token);
+                return;
+            }
+            catch (Exception ex) when (!cts.IsCancellationRequested)
+            {
+                last = ex;
+                await Task.Delay(100, cts.Token);
+            }
+        }
+
+        throw new TimeoutException($"Broker 30 秒内未就绪: {last?.Message}");
     }
 
     private async Task<StartSessionResponse> StartAsync(SparxieBroker.SparxieBrokerClient client, string exe, string settingsJson)

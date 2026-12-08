@@ -19,7 +19,7 @@ public sealed class HomeViewModel : ObservableObject
     private readonly Func<GameKey, bool>? _runningDetector;
     private readonly object _playtimeGate = new();
     private readonly Dictionary<string, PlaytimeSession> _activePlaytimeSessions = new(StringComparer.Ordinal);
-    private readonly Services.GameBackgroundService _backgrounds = new();
+    private readonly Services.GameBackgroundService _backgrounds;
     private int _handlingExternalUri;
     private GameKey _selectedGame;
     private GameProfile? _selectedProfile;
@@ -44,6 +44,7 @@ public sealed class HomeViewModel : ObservableObject
     private System.Diagnostics.Process? _watchedProcess;
 
     private Microsoft.UI.Dispatching.DispatcherQueue? _dispatcher;
+    private readonly Action<Action>? _enqueue;
     private int _refreshing;
     private string? _backgroundPath;
 
@@ -56,6 +57,30 @@ public sealed class HomeViewModel : ObservableObject
         Action<Uri>? openUri = null,
         Func<GameProfile, Task>? externalLaunchHandler = null,
         Func<GameKey, bool>? runningDetector = null)
+        : this(data, launcher, playtimeStore, timeProvider, registry, openUri, externalLaunchHandler, runningDetector, backgrounds: null, enqueue: null)
+    {
+    }
+
+    internal HomeViewModel(
+        DesktopDataService data,
+        LauncherService launcher,
+        Services.GameBackgroundService backgrounds,
+        Action<Action>? enqueue = null)
+        : this(data, launcher, playtimeStore: null, timeProvider: null, registry: null, openUri: null, externalLaunchHandler: null, runningDetector: null, backgrounds, enqueue)
+    {
+    }
+
+    private HomeViewModel(
+        DesktopDataService data,
+        LauncherService launcher,
+        PlaytimeStore? playtimeStore,
+        TimeProvider? timeProvider,
+        IGameRegistry? registry,
+        Action<Uri>? openUri,
+        Func<GameProfile, Task>? externalLaunchHandler,
+        Func<GameKey, bool>? runningDetector,
+        Services.GameBackgroundService? backgrounds,
+        Action<Action>? enqueue)
     {
         _data = data;
         _launcher = launcher;
@@ -65,6 +90,7 @@ public sealed class HomeViewModel : ObservableObject
         _openUri = openUri;
         _externalLaunchHandler = externalLaunchHandler;
         _runningDetector = runningDetector;
+        _backgrounds = backgrounds ?? new();
         _playtimeStore.Updated += OnPlaytimeStoreUpdated;
         Profiles = new ObservableCollection<ProfileListItemViewModel>();
         GameEntries = new ObservableCollection<GameEntryViewModel>();
@@ -84,6 +110,8 @@ public sealed class HomeViewModel : ObservableObject
             _dispatcher = null; // 没有 UI 线程（单元测试）：不检测进程
         }
 
+        _enqueue = enqueue ?? (_dispatcher is { } dispatcher ? action => dispatcher.TryEnqueue(() => action()) : null);
+
         _ = RefreshGameProcessAsync();
     }
 
@@ -93,7 +121,7 @@ public sealed class HomeViewModel : ObservableObject
     /// </summary>
     public async Task RefreshGameProcessAsync()
     {
-        if (_dispatcher is null || Interlocked.Exchange(ref _refreshing, 1) == 1)
+        if (_enqueue is null || Interlocked.Exchange(ref _refreshing, 1) == 1)
         {
             return;
         }
@@ -158,7 +186,7 @@ public sealed class HomeViewModel : ObservableObject
         try
         {
             watched.EnableRaisingEvents = true;
-            watched.Exited += (_, _) => _dispatcher?.TryEnqueue(() =>
+            watched.Exited += (_, _) => _enqueue?.Invoke(() =>
             {
                 if (ReferenceEquals(_watchedProcess, watched))
                 {

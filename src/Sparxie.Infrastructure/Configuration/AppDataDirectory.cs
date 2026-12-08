@@ -9,16 +9,18 @@ public static class AppDataDirectory
 {
     private const string AppDirectoryPrefix = "app-";
 
-    public static string Resolve()
+    public static string Resolve() => Resolve(AppContext.BaseDirectory);
+
+    public static string Resolve(string baseDirectory)
     {
-        var baseDirectory = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var name = Path.GetFileName(baseDirectory);
+        var trimmed = baseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = Path.GetFileName(trimmed);
         if (name.StartsWith(AppDirectoryPrefix, StringComparison.OrdinalIgnoreCase)
-            && Directory.GetParent(baseDirectory) is { } parent)
+            && Directory.GetParent(trimmed) is { } parent)
         {
             return parent.FullName;
         }
 
-        return baseDirectory;
+        return trimmed;
     }
 }

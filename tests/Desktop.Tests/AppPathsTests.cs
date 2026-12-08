@@ -1,5 +1,3 @@
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Sparxie.Desktop.Services;
 using Sparxie.LauncherCore;
 
@@ -9,17 +7,15 @@ namespace Desktop.Tests;
 public sealed class AppPathsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "sparxie-apppaths-" + Guid.NewGuid().ToString("N"));
-    private readonly List<(string Path, FileSystemAccessRule Rule)> _denied = [];
+    private readonly List<string> _denied = [];
 
     public void Dispose()
     {
         if (OperatingSystem.IsWindows())
         {
-            foreach (var (path, rule) in _denied)
+            foreach (var path in _denied)
             {
-                var security = new DirectoryInfo(path).GetAccessControl();
-                security.RemoveAccessRuleAll(rule);
-                new DirectoryInfo(path).SetAccessControl(security);
+                TestDirectoryAcl.RestoreFullControl(path);
             }
         }
 
@@ -30,12 +26,8 @@ public sealed class AppPathsTests : IDisposable
     {
         var dir = Path.Combine(_root, name);
         Directory.CreateDirectory(dir);
-        var security = new DirectoryInfo(dir).GetAccessControl();
-        var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateDirectories | FileSystemRights.CreateFiles,
-            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny);
-        security.AddAccessRule(rule);
-        new DirectoryInfo(dir).SetAccessControl(security);
-        _denied.Add((dir, rule));
+        TestDirectoryAcl.DenyWrite(dir);
+        _denied.Add(dir);
         return dir;
     }
 

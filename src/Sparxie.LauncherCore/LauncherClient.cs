@@ -250,7 +250,9 @@ public sealed class LauncherClient : IAsyncDisposable
 /// <summary>单个游戏会话的事件和允许的运行中热调接口。</summary>
 public sealed class LauncherSession
 {
-    private readonly LauncherClient _owner;
+    private readonly LauncherClient? _owner;
+    private readonly Func<LayoutMode, CancellationToken, Task<SetLayoutModeResponse>>? _setLayoutMode;
+    private readonly Func<CancellationToken, Task<CancelSessionResponse>>? _cancel;
     private readonly Channel<SessionEvent> _events = Channel.CreateUnbounded<SessionEvent>();
     private bool _terminal;
 
@@ -259,6 +261,18 @@ public sealed class LauncherSession
         _owner = owner;
         SessionId = sessionId;
         Profile = profile;
+    }
+
+    internal LauncherSession(
+        string sessionId,
+        GameProfile profile,
+        Func<LayoutMode, CancellationToken, Task<SetLayoutModeResponse>>? setLayoutMode = null,
+        Func<CancellationToken, Task<CancelSessionResponse>>? cancel = null)
+    {
+        SessionId = sessionId;
+        Profile = profile;
+        _setLayoutMode = setLayoutMode;
+        _cancel = cancel;
     }
 
     public string SessionId { get; }
@@ -274,20 +288,24 @@ public sealed class LauncherSession
         int targetFps,
         CancellationToken cancellationToken = default)
     {
-        return _owner.SetTargetFpsAsync(SessionId, targetFps, cancellationToken);
+        return _owner!.SetTargetFpsAsync(SessionId, targetFps, cancellationToken);
     }
 
     public Task<SetLayoutModeResponse> SetLayoutModeAsync(
         LayoutMode mode,
         CancellationToken cancellationToken = default)
     {
-        return _owner.SetLayoutModeAsync(SessionId, mode, cancellationToken);
+        return _setLayoutMode is not null
+            ? _setLayoutMode(mode, cancellationToken)
+            : _owner!.SetLayoutModeAsync(SessionId, mode, cancellationToken);
     }
 
     /// <summary>取消还没进入 Running 的会话（Host 仍在启动阶段才会生效）；会话随后以 Failed 终态结束。</summary>
     public Task<CancelSessionResponse> CancelAsync(CancellationToken cancellationToken = default)
     {
-        return _owner.CancelSessionAsync(SessionId, cancellationToken);
+        return _cancel is not null
+            ? _cancel(cancellationToken)
+            : _owner!.CancelSessionAsync(SessionId, cancellationToken);
     }
 
     internal void Publish(SessionEvent ev)

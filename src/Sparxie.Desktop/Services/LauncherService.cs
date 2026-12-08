@@ -6,13 +6,28 @@ namespace Sparxie.Desktop.Services;
 /// <summary>Thin desktop adapter over LauncherCore. No process or Broker logic is duplicated here.</summary>
 public sealed class LauncherService : IAsyncDisposable
 {
+    private readonly Func<GameProfile, CancellationToken, Task<LauncherSession>>? _start;
     private LauncherClient? _launcher;
+
+    public LauncherService()
+    {
+    }
+
+    internal LauncherService(Func<GameProfile, CancellationToken, Task<LauncherSession>> start)
+    {
+        _start = start;
+    }
 
     public async Task<LauncherSession> StartAsync(
         GameProfile profile,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        if (_start is not null)
+        {
+            return await _start(profile, cancellationToken).ConfigureAwait(false);
+        }
+
         _launcher ??= new LauncherClient(new BrokerClient(options: CreateOptions()));
         return await _launcher.StartSessionAsync(profile, cancellationToken).ConfigureAwait(false);
     }

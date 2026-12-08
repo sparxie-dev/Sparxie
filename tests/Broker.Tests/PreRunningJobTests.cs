@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Sparxie.Infrastructure.Jobs;
 
 namespace Broker.Tests;
@@ -92,4 +93,98 @@ public class PreRunningJobTests
             game.Dispose();
         }
     }
+
+    [Fact]
+    public void Job句柄不可继承_防止子进程持有句柄导致关闭不生效()
+    {
+        using var job = PreRunningJob.Create();
+
+        Assert.True(GetHandleInformation(job.JobHandle, out var flags));
+        Assert.Equal(0u, flags & HandleFlagInherit);
+    }
+
+    [Fact]
+    public void 嵌套Job内关闭PreRunningJob只终止本次会话进程_不影响外层Job的无关进程()
+    {
+        var outerJob = CreateJobObjectW(IntPtr.Zero, null);
+        Assert.NotEqual(IntPtr.Zero, outerJob);
+
+        using var target = StartSleepingProcess();
+        using var bystander = StartSleepingProcess();
+        try
+        {
+            Assert.True(AssignProcessToJobObject(outerJob, target.SafeHandle));
+            Assert.True(AssignProcessToJobObject(outerJob, bystander.SafeHandle));
+
+            using (var inner = PreRunningJob.Create())
+            {
+                inner.Assign(target.SafeHandle);
+            }
+
+            Assert.True(target.WaitForExit(5000), "内层 PreRunningJob 关闭后目标进程应被终止");
+            Assert.False(bystander.WaitForExit(300), "外层 Job 中的无关进程不应受内层 PreRunningJob 影响");
+            Assert.False(bystander.HasExited);
+        }
+        finally
+        {
+            if (!target.HasExited) { target.Kill(); }
+            if (!bystander.HasExited) { bystander.Kill(); }
+            CloseHandle(outerJob);
+        }
+    }
+
+    [Fact]
+    public void 嵌套Job内撤销killOnClose后关闭PreRunningJob_进程仍存活()
+    {
+        var outerJob = CreateJobObjectW(IntPtr.Zero, null);
+        Assert.NotEqual(IntPtr.Zero, outerJob);
+
+        using var target = StartSleepingProcess();
+        try
+        {
+            Assert.True(AssignProcessToJobObject(outerJob, target.SafeHandle));
+
+            using (var inner = PreRunningJob.Create())
+            {
+                inner.Assign(target.SafeHandle);
+                inner.ReleaseKillOnClose();
+            }
+
+            Assert.False(target.WaitForExit(300), "嵌套 Job 内撤销 KILL_ON_JOB_CLOSE 后关闭内层句柄不应终止进程");
+            Assert.False(target.HasExited);
+        }
+        finally
+        {
+            if (!target.HasExited) { target.Kill(); }
+            CloseHandle(outerJob);
+        }
+    }
+
+    [Fact]
+    public void Dispose幂等且释放后句柄归零_再次操作抛ObjectDisposedException()
+    {
+        var job = PreRunningJob.Create();
+        Assert.NotEqual(IntPtr.Zero, job.JobHandle);
+
+        job.Dispose();
+        job.Dispose();
+
+        Assert.Equal(IntPtr.Zero, job.JobHandle);
+        Assert.Throws<ObjectDisposedException>(() => job.ReleaseKillOnClose());
+        Assert.Throws<ObjectDisposedException>(() => job.Assign(Process.GetCurrentProcess().SafeHandle));
+    }
+
+    private const uint HandleFlagInherit = 0x00000001;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetHandleInformation(IntPtr hObject, out uint lpdwFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(IntPtr hJob, SafeHandle hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
 }

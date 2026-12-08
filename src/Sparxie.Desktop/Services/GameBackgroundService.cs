@@ -17,7 +17,7 @@ public sealed class GameBackgroundService
     private const string GamesApiUrl =
         "https://hyp-api.mihoyo.com/hyp/hyp-connect/api/getGames?launcher_id=jGHBHlcOq1&language=zh-cn";
 
-    private static readonly HttpClient Http = CreateClient();
+    private static readonly HttpClient DefaultHttp = CreateClient();
 
     private static HttpClient CreateClient()
     {
@@ -28,7 +28,18 @@ public sealed class GameBackgroundService
         return client;
     }
 
-    private static string CacheDir => AppPaths.BackgroundCacheDirectory;
+    private readonly HttpClient _http;
+    private readonly string? _cacheDirOverride;
+    private readonly Dictionary<string, (List<RemoteBackground> Items, DateTime FetchedAt)> _listMemo;
+
+    public GameBackgroundService(HttpClient? httpClient = null, string? cacheDirectory = null)
+    {
+        _http = httpClient ?? DefaultHttp;
+        _cacheDirOverride = cacheDirectory;
+        _listMemo = httpClient is null && cacheDirectory is null ? DefaultListMemo : [];
+    }
+
+    private string CacheDir => _cacheDirOverride ?? AppPaths.BackgroundCacheDirectory;
 
     private static string BizOf(GameKey game) => game.BuiltIn switch
     {
@@ -40,16 +51,16 @@ public sealed class GameBackgroundService
 
     // 背景缓存：图片 / 视频文件名由 URL 决定（官方换图即换文件名）；
     // {biz}.list 记住上次拿到的背景列表（离线时用），{biz}.sel 记住用户选的是哪一张。
-    private static readonly Dictionary<string, (List<RemoteBackground> Items, DateTime FetchedAt)> ListMemo = [];
+    private static readonly Dictionary<string, (List<RemoteBackground> Items, DateTime FetchedAt)> DefaultListMemo = [];
     private static readonly TimeSpan ListMemoTtl = TimeSpan.FromMinutes(10);
 
     private sealed record RemoteBackground(string Id, string ImageUrl, string? VideoUrl, string? ThemeUrl);
 
     private sealed record CachedBackground(string Id, string ImageFile, string? VideoUrl, string? ThemeFile = null);
 
-    private static string ListFile(string biz) => Path.Combine(CacheDir, $"{biz}.list");
+    private string ListFile(string biz) => Path.Combine(CacheDir, $"{biz}.list");
 
-    private static string SelectionFile(string biz) => Path.Combine(CacheDir, $"{biz}.sel");
+    private string SelectionFile(string biz) => Path.Combine(CacheDir, $"{biz}.sel");
 
     private static string HashOf(string text) =>
         Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
@@ -93,11 +104,11 @@ public sealed class GameBackgroundService
 
     private sealed record PluginBackgroundEntry(string Image, string? Video);
 
-    private static string PluginListFile(string id) => Path.Combine(CacheDir, $"plugin-{HashOf(id)}.list");
+    private string PluginListFile(string id) => Path.Combine(CacheDir, $"plugin-{HashOf(id)}.list");
 
-    private static string PluginImageFile(string url) => Path.Combine(CacheDir, $"plugin-img-{HashOf(url)}.img");
+    private string PluginImageFile(string url) => Path.Combine(CacheDir, $"plugin-img-{HashOf(url)}.img");
 
-    private static IReadOnlyList<GameBackgroundItem> PluginCachedBackgrounds(GameKey game)
+    private IReadOnlyList<GameBackgroundItem> PluginCachedBackgrounds(GameKey game)
     {
         var descriptor = Sparxie.Infrastructure.Plugins.GameCatalogProvider.Current.Find(game.Id);
         if (descriptor?.BackgroundPath is { } path)
@@ -124,7 +135,7 @@ public sealed class GameBackgroundService
         }
     }
 
-    private static async Task<IReadOnlyList<GameBackgroundItem>> PluginBackgroundsAsync(GameKey game)
+    private async Task<IReadOnlyList<GameBackgroundItem>> PluginBackgroundsAsync(GameKey game)
     {
         var descriptor = Sparxie.Infrastructure.Plugins.GameCatalogProvider.Current.Find(game.Id);
         if (descriptor is null || descriptor.BackgroundPath is not null)
@@ -181,7 +192,7 @@ public sealed class GameBackgroundService
     }
 
     /// <summary>读取响应体，超过上限就放弃（返回 null）。</summary>
-    private static async Task<byte[]?> ReadLimitedAsync(string url, long limit, string? postJson = null)
+    private async Task<byte[]?> ReadLimitedAsync(string url, long limit, string? postJson = null)
     {
         using var request = new HttpRequestMessage(postJson is null ? HttpMethod.Get : HttpMethod.Post, url);
         if (postJson is not null)
@@ -189,7 +200,7 @@ public sealed class GameBackgroundService
             request.Content = new StringContent(postJson, System.Text.Encoding.UTF8, "application/json");
         }
 
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > limit
             || response.RequestMessage?.RequestUri is not { } finalUri || !Sparxie.Infrastructure.Plugins.RemoteUrlPolicy.IsAllowed(finalUri.AbsoluteUri))
         {
@@ -241,7 +252,7 @@ public sealed class GameBackgroundService
         }
     }
 
-    private static string? ExistingFile(string? name)
+    private string? ExistingFile(string? name)
     {
         if (string.IsNullOrEmpty(name))
         {
@@ -394,7 +405,7 @@ public sealed class GameBackgroundService
             {
                 if (!File.Exists(file))
                 {
-                    await File.WriteAllBytesAsync(file, await Http.GetByteArrayAsync(item.ImageUrl).ConfigureAwait(false)).ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(file, await _http.GetByteArrayAsync(item.ImageUrl).ConfigureAwait(false)).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
@@ -411,7 +422,7 @@ public sealed class GameBackgroundService
                 {
                     if (!File.Exists(Path.Combine(CacheDir, themeFile)))
                     {
-                        await File.WriteAllBytesAsync(Path.Combine(CacheDir, themeFile), await Http.GetByteArrayAsync(item.ThemeUrl).ConfigureAwait(false)).ConfigureAwait(false);
+                        await File.WriteAllBytesAsync(Path.Combine(CacheDir, themeFile), await _http.GetByteArrayAsync(item.ThemeUrl).ConfigureAwait(false)).ConfigureAwait(false);
                     }
 
                     themeName = themeFile;
@@ -466,7 +477,7 @@ public sealed class GameBackgroundService
                 // 先写临时文件再改名，避免下载一半就被当成完整视频。
                 var temp = file + ".part";
                 await using (var output = File.Create(temp))
-                await using (var input = await Http.GetStreamAsync(item.VideoUrl).ConfigureAwait(false))
+                await using (var input = await _http.GetStreamAsync(item.VideoUrl).ConfigureAwait(false))
                 {
                     await input.CopyToAsync(output).ConfigureAwait(false);
                 }
@@ -482,20 +493,20 @@ public sealed class GameBackgroundService
         }
     }
 
-    private static async Task<List<RemoteBackground>> GetRemoteBackgroundsAsync(string biz)
+    private async Task<List<RemoteBackground>> GetRemoteBackgroundsAsync(string biz)
     {
-        lock (ListMemo)
+        lock (_listMemo)
         {
-            if (ListMemo.TryGetValue(biz, out var memo) && DateTime.UtcNow - memo.FetchedAt < ListMemoTtl)
+            if (_listMemo.TryGetValue(biz, out var memo) && DateTime.UtcNow - memo.FetchedAt < ListMemoTtl)
             {
                 return memo.Items;
             }
         }
 
         var items = await FetchBackgroundsAsync(biz).ConfigureAwait(false);
-        lock (ListMemo)
+        lock (_listMemo)
         {
-            ListMemo[biz] = (items, DateTime.UtcNow);
+            _listMemo[biz] = (items, DateTime.UtcNow);
         }
 
         return items;
@@ -522,7 +533,7 @@ public sealed class GameBackgroundService
         string? url = null;
         try
         {
-            using var doc = JsonDocument.Parse(await Http.GetStringAsync(GamesApiUrl).ConfigureAwait(false));
+            using var doc = JsonDocument.Parse(await _http.GetStringAsync(GamesApiUrl).ConfigureAwait(false));
             foreach (var item in doc.RootElement.GetProperty("data").GetProperty("games").EnumerateArray())
             {
                 if (item.GetProperty("biz").GetString() != biz)
@@ -583,7 +594,7 @@ public sealed class GameBackgroundService
         }
     }
 
-    private static async Task<string?> DownloadOrCacheAsync(string? url, string imageFile, string urlFile)
+    private async Task<string?> DownloadOrCacheAsync(string? url, string imageFile, string urlFile)
     {
         if (!string.IsNullOrWhiteSpace(url))
         {
@@ -595,7 +606,7 @@ public sealed class GameBackgroundService
 
             try
             {
-                var bytes = await Http.GetByteArrayAsync(url).ConfigureAwait(false);
+                var bytes = await _http.GetByteArrayAsync(url).ConfigureAwait(false);
                 await File.WriteAllBytesAsync(imageFile, bytes).ConfigureAwait(false);
                 await File.WriteAllTextAsync(urlFile, url).ConfigureAwait(false);
                 return imageFile;
@@ -610,9 +621,9 @@ public sealed class GameBackgroundService
     }
 
     /// <summary>解析接口里该游戏的全部背景：background.url 是图，video.url（可选）是动态背景的视频。</summary>
-    private static async Task<List<RemoteBackground>> FetchBackgroundsAsync(string biz)
+    private async Task<List<RemoteBackground>> FetchBackgroundsAsync(string biz)
     {
-        using var doc = JsonDocument.Parse(await Http.GetStringAsync(ApiUrl).ConfigureAwait(false));
+        using var doc = JsonDocument.Parse(await _http.GetStringAsync(ApiUrl).ConfigureAwait(false));
         var result = new List<RemoteBackground>();
         foreach (var gameInfo in doc.RootElement.GetProperty("data").GetProperty("game_info_list").EnumerateArray())
         {
@@ -652,9 +663,9 @@ public sealed class GameBackgroundService
         return result;
     }
 
-    private static async Task<string?> FetchPosterUrlAsync(string biz)
+    private async Task<string?> FetchPosterUrlAsync(string biz)
     {
-        using var doc = JsonDocument.Parse(await Http.GetStringAsync(GamesApiUrl).ConfigureAwait(false));
+        using var doc = JsonDocument.Parse(await _http.GetStringAsync(GamesApiUrl).ConfigureAwait(false));
         foreach (var item in doc.RootElement.GetProperty("data").GetProperty("games").EnumerateArray())
         {
             if (item.GetProperty("biz").GetString() == biz)

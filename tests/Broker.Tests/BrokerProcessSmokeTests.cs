@@ -26,6 +26,10 @@ public sealed class BrokerProcessSmokeTests : IAsyncLifetime
 
         _process = Process.Start(psi);
         Assert.NotNull(_process);
+        _process.OutputDataReceived += (_, _) => { };
+        _process.ErrorDataReceived += (_, _) => { };
+        _process.BeginOutputReadLine();
+        _process.BeginErrorReadLine();
         return Task.CompletedTask;
     }
 
@@ -48,25 +52,32 @@ public sealed class BrokerProcessSmokeTests : IAsyncLifetime
         PingResponse? response = null;
         Exception? lastError = null;
 
-        // Broker 启动与 Kestrel 就绪需要时间，轮询连接。
-        for (var i = 0; i < 60 && response is null; i++)
+        // Broker 启动与 Kestrel 就绪需要时间，轮询连接；进程提前退出时立即失败。
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (response is null && !cts.IsCancellationRequested)
         {
+            if (_process!.HasExited)
+            {
+                Assert.Fail($"Broker 提前退出 (exitCode={_process.ExitCode})");
+            }
             try
             {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(2));
                 response = await client.PingAsync(new PingRequest
                 {
                     ProtocolVersion = RpcContract.ProtocolVersion,
                     RequestId = Guid.NewGuid().ToString("N"),
-                });
+                }, cancellationToken: attemptCts.Token);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cts.IsCancellationRequested)
             {
                 lastError = ex;
-                await Task.Delay(250);
+                await Task.Delay(100, cts.Token);
             }
         }
 
-        Assert.NotNull(response);
+        Assert.True(response is not null, $"Ping 超时: {lastError?.Message}");
         Assert.Equal(RpcContract.ProtocolVersion, response.ProtocolVersion);
         Assert.False(string.IsNullOrWhiteSpace(response.BrokerVersion));
 

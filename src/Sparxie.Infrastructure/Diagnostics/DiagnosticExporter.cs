@@ -13,6 +13,8 @@ public static class DiagnosticExporter
     {
         "config.json",
         "config.invalid-",
+        "config.repaired-",
+        "plugin-trust.json",
         "recovery",
         "diagnostics",
     };
@@ -70,7 +72,7 @@ public static class DiagnosticExporter
         }
 
         // 盘符级完整路径（D:\...）统一脱敏为 <PATH>
-        text = Regex.Replace(text, @"[A-Za-z]:\\[^\s,;""'\\)\]]+", "<PATH>");
+        text = Regex.Replace(text, @"[A-Za-z]:\\[^\s,;""')\]]+", "<PATH>");
 
         // 凭据样式：先处理 Bearer 令牌，再处理键值对，避免 \S+ 吞掉相邻令牌。
         text = Regex.Replace(text, @"(?i)Bearer\s+[A-Za-z0-9._-]+", "Bearer <REDACTED>");

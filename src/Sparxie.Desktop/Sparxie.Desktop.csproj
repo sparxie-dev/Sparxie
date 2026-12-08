@@ -24,6 +24,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Desktop.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Sparxie.Contracts\Sparxie.Contracts.csproj" />
     <ProjectReference Include="..\Sparxie.Infrastructure\Sparxie.Infrastructure.csproj" />
     <ProjectReference Include="..\Sparxie.LauncherCore\Sparxie.LauncherCore.csproj" />
