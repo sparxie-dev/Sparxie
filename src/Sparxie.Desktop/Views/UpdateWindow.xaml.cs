@@ -16,18 +16,63 @@ namespace Sparxie.Desktop.Views;
 public sealed partial class UpdateWindow : Window
 {
     private readonly UpdateViewModel _viewModel;
+    private AppWindowTitleBar? _titleBar;
     private bool _changelogLoaded;
+    private bool _webViewReady;
 
-    public UpdateWindow(UpdateViewModel viewModel)
+    public UpdateWindow(UpdateViewModel viewModel, ElementTheme initialTheme = ElementTheme.Default)
     {
         InitializeComponent();
         _viewModel = viewModel;
         RootGrid.DataContext = viewModel;
+        RootGrid.RequestedTheme = initialTheme;
+        RootGrid.ActualThemeChanged += (_, _) => UpdateThemeDependents();
         viewModel.RequestClose += Close;
         viewModel.ConfirmRestartWhileGameRunning += ConfirmRestartWhileGameRunningAsync;
         Closed += OnClosed;
 
         ConfigureWindow();
+    }
+
+    public void ApplyTheme(ElementTheme theme)
+    {
+        if (RootGrid.RequestedTheme != theme)
+        {
+            RootGrid.RequestedTheme = theme;
+        }
+
+        UpdateThemeDependents();
+    }
+
+    private bool IsLightTheme => RootGrid.ActualTheme == ElementTheme.Light;
+
+    private void UpdateThemeDependents()
+    {
+        ApplyTitleBarColors();
+        if (_webViewReady && ChangelogWebView.CoreWebView2 is { } core)
+        {
+            var dark = !IsLightTheme;
+            core.Profile.PreferredColorScheme = dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
+            ChangelogWebView.NavigateToString(MarkdownToHtmlConverter.ConvertToHtmlDocument(_viewModel.ChangelogMarkdown, darkTheme: dark));
+        }
+    }
+
+    private void ApplyTitleBarColors()
+    {
+        if (_titleBar is null)
+        {
+            return;
+        }
+
+        var light = IsLightTheme;
+        var ink = light ? Windows.UI.Color.FromArgb(0xFF, 0x14, 0x16, 0x1A) : Colors.White;
+        byte tone = light ? (byte)0x00 : (byte)0xFF;
+        _titleBar.ButtonForegroundColor = ink;
+        _titleBar.ButtonHoverForegroundColor = ink;
+        _titleBar.ButtonPressedForegroundColor = ink;
+        _titleBar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0xB3, ink.R, ink.G, ink.B);
+        _titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(light ? (byte)0x1F : (byte)0x40, tone, tone, tone);
+        _titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(light ? (byte)0x33 : (byte)0x66, tone, tone, tone);
     }
 
     private void ConfigureWindow()
@@ -38,11 +83,10 @@ public sealed partial class UpdateWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(UpdateTitleBar);
-        appWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
-        appWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        appWindow.TitleBar.ButtonForegroundColor = Colors.White;
-        appWindow.TitleBar.ButtonHoverForegroundColor = Colors.White;
-        appWindow.TitleBar.ButtonPressedForegroundColor = Colors.White;
+        _titleBar = appWindow.TitleBar;
+        _titleBar.ButtonBackgroundColor = Colors.Transparent;
+        _titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        ApplyTitleBarColors();
 
         var iconPath = Path.Combine(AppContext.BaseDirectory, "sparxie.ico");
         if (File.Exists(iconPath))
@@ -96,13 +140,15 @@ public sealed partial class UpdateWindow : Window
                 throw new InvalidOperationException("CoreWebView2 不可用。");
             }
 
-            core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
+            var dark = !IsLightTheme;
+            core.Profile.PreferredColorScheme = dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
             core.NewWindowRequested -= OnWebViewNewWindowRequested;
             core.NewWindowRequested += OnWebViewNewWindowRequested;
             core.DOMContentLoaded -= OnWebViewDomContentLoaded;
             core.DOMContentLoaded += OnWebViewDomContentLoaded;
 
-            var html = MarkdownToHtmlConverter.ConvertToHtmlDocument(_viewModel.ChangelogMarkdown, darkTheme: true);
+            _webViewReady = true;
+            var html = MarkdownToHtmlConverter.ConvertToHtmlDocument(_viewModel.ChangelogMarkdown, darkTheme: dark);
             ChangelogWebView.NavigateToString(html);
         }
         catch (Exception ex)
@@ -147,6 +193,7 @@ public sealed partial class UpdateWindow : Window
         var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
+            RequestedTheme = DialogTheme.For(xamlRoot),
             Title = "重启 Sparxie 以完成更新？",
             Content = new TextBlock
             {

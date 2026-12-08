@@ -269,6 +269,7 @@ public sealed partial class SettingsDrawer : UserControl
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
+                RequestedTheme = DialogTheme.For(XamlRoot),
                 Title = confirmation.Title,
                 Content = new ScrollViewer { MaxHeight = 480, Content = body },
                 PrimaryButtonText = confirmation.PrimaryText,

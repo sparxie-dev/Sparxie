@@ -16,6 +16,7 @@ namespace Sparxie.Desktop.Controls;
 public sealed partial class LightweightMarkdownView : UserControl
 {
     private readonly StackPanel _root = new() { Spacing = 8, Padding = new Thickness(20, 12, 20, 24) };
+    private string? _lastMarkdown;
 
     public LightweightMarkdownView()
     {
@@ -24,10 +25,20 @@ public sealed partial class LightweightMarkdownView : UserControl
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = _root,
         };
+        ActualThemeChanged += (_, _) =>
+        {
+            if (_lastMarkdown is not null)
+            {
+                Render(_lastMarkdown);
+            }
+        };
     }
+
+    private bool IsLight => ActualTheme == ElementTheme.Light;
 
     public void Render(string? markdown)
     {
+        _lastMarkdown = markdown;
         _root.Children.Clear();
         if (string.IsNullOrWhiteSpace(markdown))
         {
@@ -80,7 +91,9 @@ public sealed partial class LightweightMarkdownView : UserControl
                 {
                     Height = 1,
                     Margin = new Thickness(0, 6, 0, 6),
-                    Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                    Background = new SolidColorBrush(IsLight
+                        ? Color.FromArgb(0x24, 0x00, 0x00, 0x00)
+                        : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
                 });
                 continue;
             }
@@ -127,7 +140,9 @@ public sealed partial class LightweightMarkdownView : UserControl
             {
                 var quote = new Border
                 {
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+                    BorderBrush = new SolidColorBrush(IsLight
+                        ? Color.FromArgb(0x38, 0x00, 0x00, 0x00)
+                        : Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
                     BorderThickness = new Thickness(3, 0, 0, 0),
                     Padding = new Thickness(12, 4, 0, 4),
                     Child = CreateRichTextBlock(trimmed[2..].Trim(), opacity: 0.8),
@@ -151,7 +166,9 @@ public sealed partial class LightweightMarkdownView : UserControl
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 10, 12, 10),
-            Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(IsLight
+                ? Color.FromArgb(0x14, 0x00, 0x00, 0x00)
+                : Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
             Child = new TextBlock
             {
                 Text = code,
@@ -163,7 +180,7 @@ public sealed partial class LightweightMarkdownView : UserControl
         });
     }
 
-    private static TextBlock CreateRichTextBlock(string text, double opacity = 1.0)
+    private TextBlock CreateRichTextBlock(string text, double opacity = 1.0)
     {
         var tb = new TextBlock
         {
@@ -193,7 +210,9 @@ public sealed partial class LightweightMarkdownView : UserControl
                 {
                     Text = match.Groups["code"].Value,
                     FontFamily = new FontFamily("Cascadia Code, Consolas"),
-                    Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xA8, 0xC7, 0xFA)),
+                    Foreground = new SolidColorBrush(IsLight
+                        ? Color.FromArgb(0xFF, 0x09, 0x69, 0xDA)
+                        : Color.FromArgb(0xFF, 0xA8, 0xC7, 0xFA)),
                 });
             }
             else if (match.Groups["linkText"].Success)

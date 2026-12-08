@@ -5,7 +5,7 @@
     xmlns:controls="using:Sparxie.Desktop.Controls"
     Title="Sparxie · 更新">
 
-    <Grid x:Name="RootGrid" Background="{StaticResource GlassPanelBrush}" Loaded="RootGrid_Loaded">
+    <Grid x:Name="RootGrid" Background="{ThemeResource GlassPanelBrush}" Loaded="RootGrid_Loaded">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />
@@ -27,7 +27,7 @@
                     Grid.Column="0"
                     Width="340"
                     Padding="24,16,24,24"
-                    BorderBrush="{StaticResource GlassStrokeBrush}"
+                    BorderBrush="{ThemeResource GlassStrokeBrush}"
                     BorderThickness="0,0,1,0"
                     Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid>
@@ -44,11 +44,11 @@
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding CurrentVersion}"
                                            FontSize="15"
-                                           Foreground="{StaticResource GlassMutedTextBrush}"
+                                           Foreground="{ThemeResource GlassMutedTextBrush}"
                                            VerticalAlignment="Center" />
                                 <FontIcon Glyph="&#xEBE7;"
                                           FontSize="14"
-                                          Foreground="{StaticResource GlassMutedTextBrush}"
+                                          Foreground="{ThemeResource GlassMutedTextBrush}"
                                           VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding TargetVersion}"
                                            FontSize="16"
@@ -69,7 +69,7 @@
                                 <HyperlinkButton Content="手动下载" Padding="0" Click="OpenManualDownloadClick" />
                             </StackPanel>
 
-                            <Border Height="1" Background="{StaticResource GlassStrokeBrush}" Margin="0,2" />
+                            <Border Height="1" Background="{ThemeResource GlassStrokeBrush}" Margin="0,2" />
 
                             <!-- 更新源选择 -->
                             <ComboBox Header="更新源"
@@ -93,7 +93,7 @@
                     <StackPanel Grid.Row="1" Spacing="10" Margin="0,16,0,0">
                         <StackPanel Spacing="6" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVisibilityConverter}}">
                             <Grid>
-                                <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{StaticResource GlassMutedTextBrush}" />
+                                <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{ThemeResource GlassMutedTextBrush}" />
                                 <TextBlock Text="{Binding ProgressPercentText}" HorizontalAlignment="Right" FontSize="12" />
                             </Grid>
                             <ProgressBar Minimum="0"
@@ -102,7 +102,7 @@
                                          IsIndeterminate="{Binding IsProgressIndeterminate}" />
                             <TextBlock Text="{Binding ProgressBytesText}"
                                        FontSize="12"
-                                       Foreground="{StaticResource GlassMutedTextBrush}" />
+                                       Foreground="{ThemeResource GlassMutedTextBrush}" />
                         </StackPanel>
 
                         <TextBlock Text="{Binding ErrorMessage}"
