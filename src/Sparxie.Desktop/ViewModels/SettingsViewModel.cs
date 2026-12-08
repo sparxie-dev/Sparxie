@@ -16,6 +16,7 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly UrlProtocolRegistrar _urlProtocol;
     private int _closeBehaviorIndex;
     private int _afterLaunchIndex;
+    private bool _enableStarwardPlaytime;
     private bool _debugMode;
     private bool _enableUrlProtocol;
     private string _urlProtocolMessage = string.Empty;
@@ -40,6 +41,7 @@ public sealed class SettingsViewModel : ObservableObject
         _urlProtocol = urlProtocol ?? new UrlProtocolRegistrar();
         _closeBehaviorIndex = (int)data.Preferences.ResolveCloseBehavior();
         _afterLaunchIndex = data.Preferences.ResolveAfterLaunch() == AfterLaunchBehavior.Minimize ? 1 : 0;
+        _enableStarwardPlaytime = data.Preferences.EnableStarwardPlaytime;
         _debugMode = data.Preferences.DebugMode;
         _enableUrlProtocol = data.Preferences.EnableUrlProtocol;
         _themeIndex = ThemeNames.IndexOf(data.Preferences.Theme);
@@ -134,6 +136,18 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             if (SetProperty(ref _themeIndex, value))
+            {
+                SaveNow();
+            }
+        }
+    }
+
+    public bool EnableStarwardPlaytime
+    {
+        get => _enableStarwardPlaytime;
+        set
+        {
+            if (SetProperty(ref _enableStarwardPlaytime, value))
             {
                 SaveNow();
             }
@@ -437,6 +451,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             _data.Preferences.CloseAction = ((CloseBehavior)_closeBehaviorIndex).ToString();
             _data.Preferences.AfterLaunch = CurrentAfterLaunch.ToString();
+            _data.Preferences.EnableStarwardPlaytime = _enableStarwardPlaytime;
             _data.Preferences.DebugMode = _debugMode;
             _data.Preferences.EnableUrlProtocol = _enableUrlProtocol;
             _data.Preferences.Theme = ThemeNames.FromIndex(_themeIndex);

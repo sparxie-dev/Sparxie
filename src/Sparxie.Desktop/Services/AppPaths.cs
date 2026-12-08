@@ -16,6 +16,8 @@ public static class AppPaths
 
     public static string ConfigFilePath() => Path.Combine(DataRoot, "config.json");
 
+    public static string PlaytimeFilePath() => Path.Combine(DataRoot, "playtime.json");
+
     /// <summary>数据目录当前能不能写（进程内只探测一次）。不能写时配置、日志、缓存都无法保存，界面要明确告诉用户。</summary>
     public static bool IsWritable => Writable.Value;
 

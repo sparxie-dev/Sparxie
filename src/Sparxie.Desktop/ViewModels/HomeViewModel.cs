@@ -1,3 +1,4 @@
+using Sparxie.Infrastructure.Playtime;
 using Sparxie.Infrastructure.Processes;
 using System.Collections.ObjectModel;
 using Sparxie.Contracts.Models;
@@ -10,8 +11,14 @@ public sealed class HomeViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
     private readonly LauncherService _launcher;
+    private readonly PlaytimeStore _playtimeStore;
+    private readonly TimeProvider _timeProvider;
+    private readonly IGameRegistry? _registry;
+    private readonly Action<Uri>? _openUri;
     private readonly Func<GameProfile, Task>? _externalLaunchHandler;
     private readonly Func<GameKey, bool>? _runningDetector;
+    private readonly object _playtimeGate = new();
+    private readonly Dictionary<string, PlaytimeSession> _activePlaytimeSessions = new(StringComparer.Ordinal);
     private readonly Services.GameBackgroundService _backgrounds = new();
     private int _handlingExternalUri;
     private GameKey _selectedGame;
@@ -43,13 +50,22 @@ public sealed class HomeViewModel : ObservableObject
     public HomeViewModel(
         DesktopDataService data,
         LauncherService launcher,
+        PlaytimeStore? playtimeStore = null,
+        TimeProvider? timeProvider = null,
+        IGameRegistry? registry = null,
+        Action<Uri>? openUri = null,
         Func<GameProfile, Task>? externalLaunchHandler = null,
         Func<GameKey, bool>? runningDetector = null)
     {
         _data = data;
         _launcher = launcher;
+        _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot, "playtime.json"));
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _registry = registry ?? (openUri is null ? new CurrentUserGameRegistry() : null);
+        _openUri = openUri;
         _externalLaunchHandler = externalLaunchHandler;
         _runningDetector = runningDetector;
+        _playtimeStore.Updated += OnPlaytimeStoreUpdated;
         Profiles = new ObservableCollection<ProfileListItemViewModel>();
         GameEntries = new ObservableCollection<GameEntryViewModel>();
         SelectGameCommand = new ParameterRelayCommand(SelectGame);
@@ -595,6 +611,7 @@ public sealed class HomeViewModel : ObservableObject
 
             OnPropertyChanged(nameof(CurrentProfileName));
             OnPropertyChanged(nameof(CurrentProfileDetails));
+            RefreshPlaytime();
             RaiseLaunchState();
             RememberProfile(value);
 
@@ -614,6 +631,68 @@ public sealed class HomeViewModel : ObservableObject
     public string CurrentProfileDetails => SelectedProfile is null
         ? "尚未设置游戏路径，点击设置"
         : $"{FormatGame(new GameKey(SelectedProfile.Game))} · {SelectedProfile.ExecutablePath}";
+
+    private string _currentProfilePlaytime = string.Empty;
+
+    /// <summary>当前选中配置的累计游玩时长（0 秒为空串，主页自动隐藏）。</summary>
+    public string CurrentProfilePlaytime => _currentProfilePlaytime;
+
+    public bool HasCurrentProfilePlaytime => _currentProfilePlaytime.Length > 0;
+
+    public string CurrentProfilePlaytimeTooltip => HasCurrentProfilePlaytime
+        ? $"已游玩 {_currentProfilePlaytime}"
+        : string.Empty;
+
+    private void RefreshPlaytime(long? knownSeconds = null)
+    {
+        var seconds = knownSeconds ?? (SelectedProfile is { } profile ? _playtimeStore.Get(profile.Id).TotalSeconds : 0);
+        var formatted = PlaytimeStore.FormatDuration(seconds);
+        if (string.Equals(_currentProfilePlaytime, formatted, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _currentProfilePlaytime = formatted;
+        OnPropertyChanged(nameof(CurrentProfilePlaytime));
+        OnPropertyChanged(nameof(HasCurrentProfilePlaytime));
+        OnPropertyChanged(nameof(CurrentProfilePlaytimeTooltip));
+    }
+
+    private void OnPlaytimeStoreUpdated(string profileId, PlaytimeRecord record)
+    {
+        void Apply()
+        {
+            if (string.Equals(SelectedProfile?.Id, profileId, StringComparison.Ordinal))
+            {
+                RefreshPlaytime(record.TotalSeconds);
+            }
+        }
+
+        if (_dispatcher is { } dispatcher)
+        {
+            dispatcher.TryEnqueue(Apply);
+        }
+        else
+        {
+            Apply();
+        }
+    }
+
+    /// <summary>窗口退出前提交所有运行中会话尚未落盘的增量时长并释放心跳定时器。</summary>
+    public void FlushActivePlaytime()
+    {
+        PlaytimeSession[] sessions;
+        lock (_playtimeGate)
+        {
+            sessions = _activePlaytimeSessions.Values.ToArray();
+            _activePlaytimeSessions.Clear();
+        }
+
+        foreach (var session in sessions)
+        {
+            session.Complete();
+        }
+    }
 
     /// <summary>主页状态条：仅调试模式下显示（设置里开启，或环境变量 SPARXIE_DEBUG=1）；平时隐藏，失败原因仍写入 desktop.log。</summary>
     public bool HasStatusMessage => IsDebugMode && !string.IsNullOrWhiteSpace(StatusMessage) && StatusMessage != "准备就绪";
@@ -743,6 +822,7 @@ public sealed class HomeViewModel : ObservableObject
             .FirstOrDefault(item => string.Equals(item.Profile.Id, selected?.Id, StringComparison.Ordinal))
             ?.Profile
             ?? Profiles.FirstOrDefault()?.Profile;
+        RefreshPlaytime();
         RebuildEntries();
         _ = LoadBackgroundAsync(SelectedGame);
     }
@@ -1170,17 +1250,28 @@ public sealed class HomeViewModel : ObservableObject
     public static bool IsSteamWaitEvent(Sparxie.Contracts.Rpc.SessionEvent ev) =>
         ev.State == "Starting" && ev.Stage == (int)Sparxie.Contracts.Errors.StageCode.WaitSteam;
 
-    private async Task ObserveSessionAsync(LauncherSession session, GameKey game)
+    private Task ObserveSessionAsync(LauncherSession session, GameKey game) =>
+        ObserveSessionEventsAsync(session.Profile, session.SessionId, session.Events, session);
+
+    /// <summary>消费单局会话事件流：维护按钮态、绝区零热切换、60 秒心跳计时与可选 Starward 联动。</summary>
+    public async Task ObserveSessionEventsAsync(
+        GameProfile profile,
+        string sessionId,
+        IAsyncEnumerable<Sparxie.Contracts.Rpc.SessionEvent> events,
+        LauncherSession? session = null)
     {
+        var game = new GameKey(profile.Game);
+        SetGameActive(game, true);
+        PlaytimeSession? playtimeSession = null;
         try
         {
-            await foreach (var ev in session.Events.ConfigureAwait(true))
+            await foreach (var ev in events.ConfigureAwait(true))
             {
                 if (ev.State is "Exited" or "Failed" or "HostCrashedBeforeRunning" or "HostCrashedAfterRunning")
                 {
-                    if (_cancelRequested.Remove(session.SessionId) && ev.State == "Failed")
+                    if (_cancelRequested.Remove(sessionId) && ev.State == "Failed")
                     {
-                        StatusMessage = $"已取消启动 {session.Profile.DisplayName}";
+                        StatusMessage = $"已取消启动 {profile.DisplayName}";
                         break;
                     }
 
@@ -1197,7 +1288,7 @@ public sealed class HomeViewModel : ObservableObject
 
                 if (IsSteamWaitEvent(ev))
                 {
-                    if (!_cancelRequested.Contains(session.SessionId))
+                    if (session is not null && !_cancelRequested.Contains(sessionId))
                     {
                         SetCancelable(game, session);
                     }
@@ -1209,7 +1300,24 @@ public sealed class HomeViewModel : ObservableObject
                 SetCancelable(game, null);
                 if (ev.State == "Running")
                 {
-                    if (game == (GameKey)GameType.ZenlessZoneZero && !session.Profile.DisableTouchUi)
+                    if (playtimeSession is null)
+                    {
+                        playtimeSession = StartPlaytimeSession(profile.Id, sessionId);
+                        StarwardPlaytimeBridge.TryNotifyGameStarted(
+                            _data.Preferences.EnableStarwardPlaytime,
+                            profile.Game,
+                            profile.ExecutablePath,
+                            ev.GamePid,
+                            _registry,
+                            _openUri,
+                            static (message, ex) =>
+                            {
+                                if (ex is null) DesktopLog.Write(message);
+                                else DesktopLog.Write(message, ex);
+                            });
+                    }
+
+                    if (session is not null && game == (GameKey)GameType.ZenlessZoneZero && !profile.DisableTouchUi)
                     {
                         _zzzRunningSession = session;
                         _isZzzTouchMode = true;
@@ -1231,7 +1339,8 @@ public sealed class HomeViewModel : ObservableObject
         }
         finally
         {
-            if (ReferenceEquals(_zzzRunningSession, session))
+            CompletePlaytimeSession(sessionId, playtimeSession);
+            if (session is not null && ReferenceEquals(_zzzRunningSession, session))
             {
                 _zzzRunningSession = null;
                 _isZzzTouchMode = true;
@@ -1239,10 +1348,43 @@ public sealed class HomeViewModel : ObservableObject
             }
 
             // 终态事件、事件流中断或结束，都不再认为该游戏在运行。
-            _cancelRequested.Remove(session.SessionId);
+            _cancelRequested.Remove(sessionId);
             SetCancelable(game, null);
             SetGameActive(game, false);
         }
+    }
+
+    private PlaytimeSession StartPlaytimeSession(string profileId, string sessionId)
+    {
+        var tracker = new PlaytimeSession(
+            _playtimeStore,
+            profileId,
+            _timeProvider,
+            onError: ex => DesktopLog.Write("写入游戏时长失败", ex));
+        lock (_playtimeGate)
+        {
+            _activePlaytimeSessions[sessionId] = tracker;
+        }
+
+        return tracker;
+    }
+
+    private void CompletePlaytimeSession(string sessionId, PlaytimeSession? tracker)
+    {
+        if (tracker is null)
+        {
+            return;
+        }
+
+        lock (_playtimeGate)
+        {
+            if (_activePlaytimeSessions.TryGetValue(sessionId, out var current) && ReferenceEquals(current, tracker))
+            {
+                _activePlaytimeSessions.Remove(sessionId);
+            }
+        }
+
+        tracker.Complete();
     }
 
     private async Task ToggleZzzLayoutModeAsync()

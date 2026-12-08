@@ -339,6 +339,7 @@ public sealed class BrokerService : SparxieBroker.SparxieBrokerBase
             Stage = ev.Stage,
             ErrorCode = ev.ErrorCode,
             Message = ev.Message,
+            GamePid = ev.GamePid,
         });
 
         HostSession? removedSession = null;

@@ -116,6 +116,7 @@ message SessionEvent {
   int32 stage = 3;
   int32 error_code = 4;
   string message = 5;
+  int32 game_pid = 6;
 }
 
 // ---- Host 私有管道契约：Broker 为每个 SessionHost 建立 ----
@@ -126,6 +127,7 @@ message HostEvent {
   int32 stage = 3;
   int32 error_code = 4;
   string message = 5;
+  int32 game_pid = 6;
 }
 
 message HostCommand {

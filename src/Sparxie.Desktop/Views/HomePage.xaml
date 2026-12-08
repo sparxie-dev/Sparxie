@@ -208,10 +208,20 @@
                                         <TextBlock Text="{Binding Home.CurrentGameInitial}" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </Grid>
-                                <!-- 游戏名大字 + 配置名小字，同一个 TextBlock 的两个 Run：共用基线，没有左边缘对齐问题；名字太长时先截断末尾的配置名。 -->
-                                <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                    <Run Text="{Binding Home.SwitcherText}" FontSize="18" FontWeight="SemiBold" /><Run Text="  " FontSize="12" /><Run Text="{Binding Home.SwitcherSubText}" FontSize="13" Foreground="{ThemeResource GlassMutedTextBrush}" />
-                                </TextBlock>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                    <!-- 游戏名大字 + 配置名小字，同一个 TextBlock 的两个 Run：共用基线，没有左边缘对齐问题；名字太长时先截断末尾的配置名。 -->
+                                    <TextBlock TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding Home.SwitcherText}" FontSize="18" FontWeight="SemiBold" /><Run Text="  " FontSize="12" /><Run Text="{Binding Home.SwitcherSubText}" FontSize="13" Foreground="{ThemeResource GlassMutedTextBrush}" />
+                                    </TextBlock>
+                                    <StackPanel Orientation="Horizontal" Spacing="5"
+                                                Visibility="{Binding Home.HasCurrentProfilePlaytime, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                ToolTipService.ToolTip="{Binding Home.CurrentProfilePlaytimeTooltip}">
+                                        <FontIcon Glyph="&#xE823;" FontSize="11" Foreground="{ThemeResource GlassMutedTextBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Home.CurrentProfilePlaytime}" FontSize="12"
+                                                   Foreground="{ThemeResource GlassMutedTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </StackPanel>
                                 <FontIcon Grid.Column="2" Glyph="&#xE70E;" FontSize="12" Opacity="0.7" />
                             </Grid>
                         </Button>

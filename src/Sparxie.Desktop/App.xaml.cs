@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Sparxie.Desktop.Services;
 using Sparxie.Desktop.ViewModels;
+using Sparxie.Infrastructure.Playtime;
 
 namespace Sparxie.Desktop;
 
@@ -64,13 +65,14 @@ public partial class App : Application
         }
 
         GameDirectory.Reload(); // 先读出已确认的插件游戏，主页和 Profile 校验才认识它们
+        var playtimeStore = new PlaytimeStore(AppPaths.PlaytimeFilePath());
         var launcher = new LauncherService();
-        var homeViewModel = new HomeViewModel(data, launcher);
+        var homeViewModel = new HomeViewModel(data, launcher, playtimeStore);
         var updateCoordinator = new UpdateCoordinator(data, () => homeViewModel.HasAnyActiveGame);
         var settingsPanel = new SettingsPanelState();
         var viewModel = new MainWindowViewModel(
             homeViewModel,
-            new ProfileManagerViewModel(data),
+            new ProfileManagerViewModel(data, playtimeStore: playtimeStore),
             new SettingsViewModel(data, updateCoordinator, urlProtocol),
             settingsPanel);
         if (LaunchErrorInfo.FromConfigChanges(data.LoadChanges) is { } configProblem)

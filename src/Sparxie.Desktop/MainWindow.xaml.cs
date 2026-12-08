@@ -821,6 +821,7 @@ public sealed partial class MainWindow : Window
     private async void OnClosed(object sender, WindowEventArgs args)
     {
         App.ReleaseSingleInstance();
+        _viewModel.Home.FlushActivePlaytime();
         _viewModel.Profiles.Flush();
         _tray?.Dispose();
         await _launcher.DisposeAsync();
@@ -892,6 +893,7 @@ public sealed partial class MainWindow : Window
     {
         _forceClose = true;
         App.ReleaseSingleInstance();
+        _viewModel.Home.FlushActivePlaytime();
         _viewModel.Profiles.Flush();
         _tray?.Dispose();
         _tray = null;

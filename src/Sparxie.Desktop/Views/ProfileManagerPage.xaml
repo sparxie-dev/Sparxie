@@ -129,7 +129,19 @@
                             <StackPanel Spacing="16" VerticalAlignment="Top">
                                 <Border Style="{StaticResource GlassCard}">
                                     <StackPanel Spacing="16">
-                                        <TextBlock Text="游戏" Style="{StaticResource SectionHeading}" />
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="游戏" Style="{StaticResource SectionHeading}" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                                        Visibility="{Binding HasPlaytime, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <FontIcon Glyph="&#xE823;" FontSize="12" Foreground="{ThemeResource GlassMutedTextBrush}" />
+                                                <TextBlock Text="{Binding PlaytimeSummary}" FontSize="12"
+                                                           Foreground="{ThemeResource GlassMutedTextBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Grid>
                                         <TextBox Header="名称" MinHeight="48" Text="{Binding DisplayName, Mode=TwoWay}" KeyDown="CommitOnEnter"
                                                  Visibility="{Binding DataContext.Profiles.ShowProfileName, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <!-- 路径很长：输入框独占一整行并自动换行显示全（悬停也能看到完整路径），按钮放到下面一行。 -->
@@ -290,7 +302,19 @@
                                     Visibility="{Binding IsHoyoGame, Converter={StaticResource InverseBoolToVisibilityConverter}}">
                         <Border Style="{StaticResource GlassCard}">
                             <StackPanel Spacing="16">
-                                <TextBlock Text="游戏" Style="{StaticResource SectionHeading}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="游戏" Style="{StaticResource SectionHeading}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                                Visibility="{Binding HasPlaytime, Converter={StaticResource BoolToVisibilityConverter}}">
+                                        <FontIcon Glyph="&#xE823;" FontSize="12" Foreground="{ThemeResource GlassMutedTextBrush}" />
+                                        <TextBlock Text="{Binding PlaytimeSummary}" FontSize="12"
+                                                   Foreground="{ThemeResource GlassMutedTextBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Grid>
                                 <TextBox Header="名称" Text="{Binding DisplayName, Mode=TwoWay}" KeyDown="CommitOnEnter"
                                          Visibility="{Binding DataContext.Profiles.ShowProfileName, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 <!-- 路径很长：输入框独占一整行并自动换行显示全（悬停也能看到完整路径），按钮放到下面一行。 -->

@@ -46,4 +46,7 @@ public sealed class DesktopSettings
 
     /// <summary>所有游戏共用同一张背景；开启后切换游戏不再更换背景。</summary>
     public bool UseSingleBackground { get; set; }
+
+    /// <summary>游戏进入运行后通过 starward://playtime 协议联动 Starward 计时；默认关闭。</summary>
+    public bool EnableStarwardPlaytime { get; set; }
 }

@@ -93,7 +93,7 @@ public sealed class GameSession : IAsyncDisposable
             }
 
             _announcedRunning = true;
-            await EmitAsync(SessionStates.Running, StageCode.Running, ErrorCode.None, null, cancellationToken).ConfigureAwait(false);
+            await EmitAsync(SessionStates.Running, StageCode.Running, ErrorCode.None, null, cancellationToken, ResolveGamePid()).ConfigureAwait(false);
             var runningSince = DateTimeOffset.UtcNow;
 
             int? exitCode = null;
@@ -349,7 +349,46 @@ public sealed class GameSession : IAsyncDisposable
         return process;
     }
 
-    private async Task EmitAsync(string state, StageCode stage, ErrorCode code, string? message, CancellationToken cancellationToken)
+    private int ResolveGamePid()
+    {
+        if (_controller.GamePid > 0)
+        {
+            return _controller.GamePid;
+        }
+
+        if (_gameProcess is { } process)
+        {
+            try
+            {
+                return process.Id;
+            }
+            catch (InvalidOperationException)
+            {
+                return 0;
+            }
+        }
+
+        var exeName = Path.GetFileName(_options.Profile.ExecutablePath);
+        if (string.IsNullOrWhiteSpace(exeName))
+        {
+            return 0;
+        }
+
+        var found = GameProcessDetector.FindRunning([exeName]);
+        try
+        {
+            return found.Length > 0 ? found[0].Id : 0;
+        }
+        finally
+        {
+            foreach (var item in found)
+            {
+                item.Dispose();
+            }
+        }
+    }
+
+    private async Task EmitAsync(string state, StageCode stage, ErrorCode code, string? message, CancellationToken cancellationToken, int gamePid = 0)
     {
         await _onEvent(new HostEvent
         {
@@ -358,6 +397,7 @@ public sealed class GameSession : IAsyncDisposable
             Stage = (int)stage,
             ErrorCode = (int)code,
             Message = message ?? string.Empty,
+            GamePid = gamePid,
         }).ConfigureAwait(false);
     }
 

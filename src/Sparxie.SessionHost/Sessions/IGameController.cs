@@ -13,6 +13,9 @@ public interface IGameController : IDisposable
     /// <summary>true 表示 Runtime 自行创建游戏进程（Hoyo bootstrap 内部 CreateProcess）；false 由 SessionHost 预创建。</summary>
     bool CreatesProcess { get; }
 
+    /// <summary>控制器已知的游戏进程 PID（无法确定时为 0），仅在安装完成后有意义。</summary>
+    int GamePid => 0;
+
     /// <summary>启动游戏进程前调用：ZZZ 备份 PC 配置、写入触屏配置并建立恢复记录；Hoyo 无操作。</summary>
     Task PrepareLaunchAsync(ProfileSnapshot profile, CancellationToken cancellationToken);
 

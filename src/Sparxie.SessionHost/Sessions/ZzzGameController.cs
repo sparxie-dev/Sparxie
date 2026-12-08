@@ -15,6 +15,8 @@ public sealed class ZzzGameController : IGameController
 {
     public bool CreatesProcess => false;
 
+    public int GamePid => unchecked((int)Volatile.Read(ref _injectedPid));
+
     /// <summary>首次等待游戏主窗口的时长（毫秒），与 ZZZTouchLauncher v2 一致。</summary>
     private const uint FirstWindowWaitMs = 60_000;
 

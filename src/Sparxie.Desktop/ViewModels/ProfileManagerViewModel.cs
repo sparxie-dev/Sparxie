@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml.Controls;
 using Sparxie.Contracts.Models;
 using Sparxie.Desktop.Services;
+using Sparxie.Infrastructure.Playtime;
 using Sparxie.Infrastructure.Plugins;
 using Sparxie.Infrastructure.Processes;
 using Sparxie.Infrastructure.Zzz;
@@ -12,6 +13,7 @@ namespace Sparxie.Desktop.ViewModels;
 public sealed class ProfileManagerViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
+    private readonly PlaytimeStore _playtimeStore;
     private ProfileEditorViewModel? _selectedProfile;
     private ZzzAccountStorageInfo? _selectedZzzAccount;
     private string _zzzLayoutHint = string.Empty;
@@ -23,9 +25,14 @@ public sealed class ProfileManagerViewModel : ObservableObject
     private readonly IGameFinderEnvironment _finderEnvironment;
     private readonly IGameRegistry? _registry;
 
-    public ProfileManagerViewModel(DesktopDataService data, IGameFinderEnvironment? finderEnvironment = null, IGameRegistry? registry = null)
+    public ProfileManagerViewModel(
+        DesktopDataService data,
+        IGameFinderEnvironment? finderEnvironment = null,
+        IGameRegistry? registry = null,
+        PlaytimeStore? playtimeStore = null)
     {
         _data = data;
+        _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot, "playtime.json"));
         _finderEnvironment = finderEnvironment ?? new SystemGameFinderEnvironment();
         _registry = registry ?? (finderEnvironment is null ? new CurrentUserGameRegistry() : null);
         Profiles = new ObservableCollection<ProfileEditorViewModel>();
@@ -35,10 +42,29 @@ public sealed class ProfileManagerViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowProfileName));
         };
         _dispatcher = TryGetDispatcher();
+        _playtimeStore.Updated += OnPlaytimeStoreUpdated;
         NewCommand = new RelayCommand(NewProfile);
         CopyCommand = new RelayCommand(CopyProfile, () => SelectedProfile is not null);
         DeleteCommand = new RelayCommand(Delete, () => SelectedProfile is not null);
         Refresh();
+    }
+
+    private void OnPlaytimeStoreUpdated(string profileId, PlaytimeRecord record)
+    {
+        void Apply()
+        {
+            var match = Profiles.FirstOrDefault(item => string.Equals(item.Id, profileId, StringComparison.Ordinal));
+            match?.SetPlaytime(record.TotalSeconds);
+        }
+
+        if (_dispatcher is { } dispatcher)
+        {
+            dispatcher.TryEnqueue(Apply);
+        }
+        else
+        {
+            Apply();
+        }
     }
 
     /// <summary>取 UI 线程的调度队列；没有 WinUI 运行环境（如单元测试）时返回 null，此时自动保存退化为立即保存。</summary>
@@ -240,13 +266,15 @@ public sealed class ProfileManagerViewModel : ObservableObject
         Flush();
         var previousId = SelectedProfile?.Id;
 
+        var playtimes = _playtimeStore.LoadAll();
         _isRebuilding = true;
         try
         {
             Profiles.Clear();
             foreach (var profile in _data.Config.Profiles.Where(item => item.Game == _scope.Id))
             {
-                Profiles.Add(Track(ProfileEditorViewModel.From(profile)));
+                var seconds = playtimes.TryGetValue(profile.Id, out var record) ? record.TotalSeconds : 0;
+                Profiles.Add(Track(ProfileEditorViewModel.From(profile, seconds)));
             }
         }
         finally
@@ -439,7 +467,9 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 or nameof(ProfileEditorViewModel.PathHint) or nameof(ProfileEditorViewModel.HasPathHint)
                 or nameof(ProfileEditorViewModel.CommandLinePreview) or nameof(ProfileEditorViewModel.ResolutionControlsEnabled)
                 or nameof(ProfileEditorViewModel.PresetEnabled) or nameof(ProfileEditorViewModel.CustomEnabled)
-                or nameof(ProfileEditorViewModel.HasPluginFields))
+                or nameof(ProfileEditorViewModel.HasPluginFields)
+                or nameof(ProfileEditorViewModel.PlaytimeText) or nameof(ProfileEditorViewModel.PlaytimeSummary)
+                or nameof(ProfileEditorViewModel.HasPlaytime))
         {
             return;
         }
@@ -653,6 +683,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
     private double _customWidth = GameRegistrySettings.DefaultWidth;
     private double _customHeight = GameRegistrySettings.DefaultHeight;
     private string _extraArguments = string.Empty;
+    private long _playtimeSeconds;
 
     /// <summary>仅用于 <see cref="New"/> 生成的待创建编辑项：转 mutation 时带上 ID。</summary>
     private bool IsNew { get; init; }
@@ -786,6 +817,26 @@ public sealed class ProfileEditorViewModel : ObservableObject
     public string PathHint => ExecutablePathCheck.Describe(Game.Id, ExecutablePathCheck.Check(Game.Id, ExecutablePath));
 
     public bool HasPathHint => PathHint.Length > 0;
+
+    public string PlaytimeText => PlaytimeStore.FormatDuration(_playtimeSeconds);
+
+    public bool HasPlaytime => PlaytimeText.Length > 0;
+
+    public string PlaytimeSummary => HasPlaytime ? $"已游玩 {PlaytimeText}" : string.Empty;
+
+    public void SetPlaytime(long totalSeconds)
+    {
+        var normalized = Math.Max(0, totalSeconds);
+        if (_playtimeSeconds == normalized)
+        {
+            return;
+        }
+
+        _playtimeSeconds = normalized;
+        OnPropertyChanged(nameof(PlaytimeText));
+        OnPropertyChanged(nameof(HasPlaytime));
+        OnPropertyChanged(nameof(PlaytimeSummary));
+    }
     public bool FpsUnlockEnabled { get => _fpsUnlockEnabled; set => SetProperty(ref _fpsUnlockEnabled, value); }
     public double TargetFps { get => _targetFps; set => SetProperty(ref _targetFps, value); }
     public bool BackgroundFpsLimitEnabled { get => _backgroundFpsLimitEnabled; set => SetProperty(ref _backgroundFpsLimitEnabled, value); }
@@ -1044,7 +1095,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
         };
     }
 
-    public static ProfileEditorViewModel From(GameProfile profile) => new ProfileEditorViewModel
+    public static ProfileEditorViewModel From(GameProfile profile, long playtimeSeconds = 0) => new ProfileEditorViewModel
     {
         Id = profile.Id,
         DisplayName = profile.DisplayName,
@@ -1060,6 +1111,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
         GenshinPreset60Fps = profile.Hoyo?.GenshinPreset60Fps ?? 1000,
         GenshinTouchUiScaleOverrideEnabled = profile.Hoyo?.GenshinTouchUiScaleOverrideEnabled ?? false,
         GenshinTouchUiScalePercent = profile.Hoyo?.GenshinTouchUiScalePercent ?? 400,
+        _playtimeSeconds = Math.Max(0, playtimeSeconds),
     }.WithLaunch(profile.Launch).WithPluginSettings(profile.Settings);
 
     private ProfileEditorViewModel WithPluginSettings(System.Text.Json.Nodes.JsonObject? settings)

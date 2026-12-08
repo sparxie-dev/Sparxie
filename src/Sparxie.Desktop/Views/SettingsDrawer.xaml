@@ -93,6 +93,14 @@
                     </Border>
                     <Border Style="{StaticResource GlassCard}">
                         <StackPanel Spacing="4">
+                            <ToggleSwitch Header="联动 Starward 游戏计时"
+                                          IsOn="{Binding Settings.EnableStarwardPlaytime, Mode=TwoWay}" />
+                            <TextBlock Text="游戏启动后通过 starward:// 协议通知 Starward 同步计时（仅内置游戏生效，未安装时自动跳过）。"
+                                       Style="{StaticResource CaptionText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource GlassCard}">
+                        <StackPanel Spacing="4">
                             <ToggleSwitch Header="调试模式" IsOn="{Binding Settings.DebugMode, Mode=TwoWay}" />
                         </StackPanel>
                     </Border>

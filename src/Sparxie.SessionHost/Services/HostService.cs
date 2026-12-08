@@ -37,8 +37,8 @@ public sealed class HostService : SparxieHost.SparxieHostBase
         await using var session = new GameSession(options, controller, ev =>
         {
             // 把阶段/状态/错误码/消息写进 host 日志：注入在哪一步失败，不再只能靠界面上看。
-            _logger.LogInformation("会话事件 session={SessionId} state={State} stage={Stage} error={ErrorCode} message={Message}",
-                ev.SessionId, ev.State, ev.Stage, ev.ErrorCode, ev.Message);
+            _logger.LogInformation("会话事件 session={SessionId} state={State} stage={Stage} error={ErrorCode} pid={GamePid} message={Message}",
+                ev.SessionId, ev.State, ev.Stage, ev.ErrorCode, ev.GamePid, ev.Message);
             return events.Writer.WriteAsync(ev).AsTask();
         });
         var reportTask = Task.Run(async () =>
