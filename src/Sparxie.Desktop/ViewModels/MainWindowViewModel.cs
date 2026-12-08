@@ -23,6 +23,7 @@ public sealed class MainWindowViewModel : ObservableObject
         Profiles = profiles;
         Settings = settings;
         Settings.Saved += Home.NotifyDebugModeChanged;
+        Settings.Saved += Home.NotifyBackgroundPreferencesChanged;
         Settings.Plugins.Changed += OnPluginsChanged;
         _settingsPanel = settingsPanel;
         _settingsPanel.Changed += OnSettingsPanelChanged;

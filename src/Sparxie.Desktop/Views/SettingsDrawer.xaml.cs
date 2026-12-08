@@ -30,6 +30,49 @@ public sealed partial class SettingsDrawer : UserControl
         };
     }
 
+    public void UpdateWidth(double windowWidth)
+    {
+        var width = SettingsPanelState.ComputeDrawerWidth(windowWidth);
+        DrawerBorder.Width = width;
+        var fullBleed = windowWidth > 0 && width >= windowWidth;
+        DrawerBorder.CornerRadius = fullBleed ? new CornerRadius(0) : new CornerRadius(20, 0, 0, 20);
+        DrawerContent.Padding = windowWidth > 0 && windowWidth < SettingsPanelState.NarrowWindowThreshold && width < 420
+            ? new Thickness(16, 76, 16, 20)
+            : new Thickness(28, 76, 28, 28);
+    }
+
+    public void FocusInitialControl() => CloseButton.Focus(FocusState.Programmatic);
+
+    private async void PickCustomBackgroundClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel viewModel || App.MainWindow is not { } window)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id)
+            {
+                SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
+                ViewMode = Microsoft.Windows.Storage.Pickers.PickerViewMode.Thumbnail,
+            };
+            foreach (var extension in GameBackgroundService.SupportedCustomExtensions)
+            {
+                picker.FileTypeFilter.Add(extension);
+            }
+
+            if (await picker.PickSingleFileAsync() is { Path.Length: > 0 } file)
+            {
+                viewModel.Settings.CustomBackgroundPath = file.Path;
+            }
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write("选择本地背景失败", ex);
+        }
+    }
+
     /// <summary>拖放导入：把 .zip 或文件夹拖到“第三方游戏插件”卡片上。只导入、不启用，之后仍要确认。</summary>
     private void PluginDragOver(object sender, DragEventArgs e)
     {
@@ -210,7 +253,7 @@ public sealed partial class SettingsDrawer : UserControl
                 Text = PluginsViewModel.FormatHash(hash), FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
                 FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
             });
-            var copy = new Button { Content = "复制", MinHeight = 32, Padding = new Thickness(10, 0, 10, 0) };
+            var copy = new Button { Content = "复制", MinWidth = 44, MinHeight = 36, Padding = new Thickness(10, 0, 10, 0) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copy, $"复制{label}");
             copy.Click += (_, _) =>
             {

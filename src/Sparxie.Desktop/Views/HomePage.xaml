@@ -16,6 +16,7 @@
             <Border x:Name="BackgroundSwitchStrip" RequestedTheme="Dark" Height="60" HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Opacity="0"
                     PointerEntered="BackgroundStripPointerEntered" PointerExited="BackgroundStripPointerExited"
                     PointerWheelChanged="BackgroundStripWheelChanged"
+                    GotFocus="BackgroundStripGotFocus" LostFocus="BackgroundStripLostFocus"
                     Visibility="{Binding Home.ShowBackgroundControls, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -26,7 +27,7 @@
                 <Border.OpacityTransition>
                     <ScalarTransition />
                 </Border.OpacityTransition>
-                <StackPanel Orientation="Horizontal" Spacing="4" Padding="4" Margin="0,0,0,4"
+                <StackPanel Orientation="Horizontal" Spacing="2" Padding="4" Margin="0,0,0,4"
                             HorizontalAlignment="Center" VerticalAlignment="Bottom">
                     <ItemsControl ItemsSource="{Binding Home.BackgroundDots}">
                         <ItemsControl.ItemsPanel>
@@ -36,20 +37,22 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Width="24" Height="28" Padding="0" Background="Transparent" BorderThickness="0"
+                                <Button Width="36" Height="40" Padding="0" Background="Transparent" BorderThickness="0"
                                         Tag="{Binding Index}" Click="BackgroundDotClick"
+                                        ToolTipService.ToolTip="{Binding AutomationName}"
                                         AutomationProperties.Name="{Binding AutomationName}">
                                     <Ellipse Width="10" Height="10" Fill="{ThemeResource OnGlassTextBrush}" Opacity="{Binding DotOpacity}" />
                                 </Button>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <Button Width="28" Height="28" Padding="0" CornerRadius="14" Background="Transparent" BorderThickness="0"
+                    <Button Width="40" Height="40" Padding="0" CornerRadius="20" Background="Transparent" BorderThickness="0"
                             Command="{Binding Home.ToggleBackgroundPauseCommand}"
+                            ToolTipService.ToolTip="{Binding Home.PauseAutomationName}"
                             AutomationProperties.Name="{Binding Home.PauseAutomationName}"
                             Opacity="{Binding Home.PauseButtonOpacity}" IsHitTestVisible="{Binding Home.HasBackgroundVideo}"
                             IsTabStop="{Binding Home.HasBackgroundVideo}">
-                        <FontIcon Glyph="{Binding Home.PauseGlyph}" FontSize="14" />
+                        <FontIcon Glyph="{Binding Home.PauseGlyph}" FontSize="15" />
                     </Button>
                 </StackPanel>
             </Border>
@@ -215,7 +218,7 @@
 
                         <Rectangle Grid.Column="1" Fill="{ThemeResource GlassStrokeBrush}" Margin="0,12" />
 
-                        <Button Grid.Column="2" Width="68" Height="68" Padding="0" CornerRadius="0,20,20,0"
+                        <Button x:Name="GameSettingsButton" Grid.Column="2" Width="68" Height="68" Padding="0" CornerRadius="0,20,20,0"
                                 Background="Transparent" BorderThickness="0" Foreground="{ThemeResource OnGlassTextBrush}"
                                 Command="{Binding ShowProfilesCommand}" ToolTipService.ToolTip="游戏设置"
                                 AutomationProperties.Name="{Binding Home.GameSettingsAutomationName}">
@@ -253,8 +256,8 @@
                                 <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="StartButtonHoverBrush" />
                                 <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="StartButtonPressedBrush" />
                                 <StaticResource x:Key="AccentButtonForeground" ResourceKey="StartButtonForegroundBrush" />
-                                <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="StartButtonForegroundBrush" />
-                                <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="StartButtonForegroundBrush" />
+                                <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="StartButtonHoverForegroundBrush" />
+                                <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="StartButtonPressedForegroundBrush" />
                             </Button.Resources>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock VerticalAlignment="Center" Text="{Binding Home.LaunchLabel}" />

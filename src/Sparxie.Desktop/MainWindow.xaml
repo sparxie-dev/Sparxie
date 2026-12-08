@@ -14,8 +14,8 @@
              官方背景图、叠加图都是 2560x1440，视频同为 16:9。 -->
         <Viewbox Grid.RowSpan="2" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center">
             <Grid Width="1920" Height="1080">
-                <Image x:Name="WindowBackground" Stretch="Fill" Visibility="Collapsed" />
-                <Image x:Name="WindowBackgroundFade" Stretch="Fill" Opacity="0" IsHitTestVisible="False" />
+                <Image x:Name="WindowBackground" Stretch="Fill" Visibility="Collapsed" ImageFailed="OnBackgroundImageFailed" />
+                <Image x:Name="WindowBackgroundFade" Stretch="Fill" Opacity="0" IsHitTestVisible="False" ImageFailed="OnBackgroundImageFailed" />
                 <!-- 视频层不做透明度动画：MediaPlayerElement 是交换链渲染，改它的 Opacity 会闪黑。
                      淡入淡出改由上面的“静态图遮罩”完成：暂停 / 载入 = 遮罩淡入盖住视频，播放 = 遮罩淡出。 -->
                 <MediaPlayerElement x:Name="WindowVideo" Stretch="Fill" AreTransportControlsEnabled="False"
@@ -35,7 +35,7 @@
         </Viewbox>
         <!-- 上下两条渐变是压在游戏背景图上的照片遮罩，和界面主题无关：深浅色都用同一组深色（浅色版的白色渐变很难看）。
              压在它们上面的内容（标题栏、背景切换条）也固定用深色主题的白字。 -->
-        <Rectangle Grid.RowSpan="2">
+        <Rectangle Grid.RowSpan="2" IsHitTestVisible="False">
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
                     <GradientStop Color="#99000000" Offset="0" />
@@ -44,7 +44,7 @@
                 </LinearGradientBrush>
             </Rectangle.Fill>
         </Rectangle>
-        <Rectangle Grid.Row="0">
+        <Rectangle Grid.Row="0" IsHitTestVisible="False">
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#CC000000" Offset="0" />
@@ -53,12 +53,27 @@
                 </LinearGradientBrush>
             </Rectangle.Fill>
         </Rectangle>
+        <!-- 浅色/高亮度自定义背景时平滑叠加压暗渐变，确保顶部标题栏、设置按钮与底部操作区始终清晰可读。 -->
+        <Rectangle x:Name="BrightBackgroundScrim" Grid.RowSpan="2" Opacity="0" IsHitTestVisible="False">
+            <Rectangle.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.45" />
+            </Rectangle.OpacityTransition>
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#CC000000" Offset="0" />
+                    <GradientStop Color="#4D000000" Offset="0.14" />
+                    <GradientStop Color="#1A000000" Offset="0.5" />
+                    <GradientStop Color="#4D000000" Offset="0.84" />
+                    <GradientStop Color="#CC000000" Offset="1" />
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
 
         <!-- Profile 页遮罩：跨全窗（含标题栏区域）保证上下深色一致，且位于标题栏之下不挡点击。 -->
         <Grid x:Name="ProfilesLayer" Grid.RowSpan="2"
               Visibility="{Binding IsProfilesVisible, Converter={StaticResource BoolToVisibilityConverter}}"
               Background="{ThemeResource PageScrimBrush}">
-            <views:ProfileManagerPage Margin="0,48,0,0" />
+            <views:ProfileManagerPage x:Name="ProfileManagerView" Margin="0,48,0,0" />
         </Grid>
 
         <Grid x:Name="AppTitleBar">
@@ -77,7 +92,7 @@
                         HorizontalAlignment="Right" VerticalAlignment="Center"
                         Visibility="{Binding IsHomeVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                 <!-- 纯图标按钮：不画底和描边（避免和游戏卡抢风格），悬停 / 按下才出现圆角淡底，和系统窗口按钮一个气质 -->
-                <Button Width="44" Height="44" Padding="0" CornerRadius="14" Background="Transparent" BorderThickness="0"
+                <Button x:Name="SettingsToggleButton" Width="44" Height="44" Padding="0" CornerRadius="14" Background="Transparent" BorderThickness="0"
                         Foreground="{ThemeResource OnGlassTextBrush}"
                         Command="{Binding ToggleSettingsCommand}"
                         ToolTipService.ToolTip="应用设置" AutomationProperties.Name="应用设置">
@@ -89,7 +104,7 @@
         <Grid Grid.Row="1">
             <Grid x:Name="HomeLayer"
                   Visibility="{Binding IsHomeVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                <views:HomePage />
+                <views:HomePage x:Name="HomePageView" />
             </Grid>
 
         </Grid>
@@ -99,7 +114,7 @@
                 Tapped="OnScrimTapped"
                 Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVisibilityConverter}}"
                 AutomationProperties.Name="关闭设置" />
-        <views:SettingsDrawer Grid.RowSpan="2" HorizontalAlignment="Right"
+        <views:SettingsDrawer x:Name="SettingsDrawerView" Grid.RowSpan="2" HorizontalAlignment="Right"
                               Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVisibilityConverter}}" />
     </Grid>
 </Window>

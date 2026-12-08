@@ -20,6 +20,8 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _enableUrlProtocol;
     private string _urlProtocolMessage = string.Empty;
     private int _themeIndex;
+    private string? _customBackgroundPath;
+    private bool _useSingleBackground;
     private bool _autoCheckUpdate;
     private int _updateChannelIndex;
     private int _updateSourceIndex;
@@ -41,9 +43,12 @@ public sealed class SettingsViewModel : ObservableObject
         _debugMode = data.Preferences.DebugMode;
         _enableUrlProtocol = data.Preferences.EnableUrlProtocol;
         _themeIndex = ThemeNames.IndexOf(data.Preferences.Theme);
+        _customBackgroundPath = NormalizeOptionalPath(data.Preferences.CustomBackgroundPath);
+        _useSingleBackground = data.Preferences.UseSingleBackground;
         _autoCheckUpdate = _updateCoordinator.AutoCheckUpdate;
         _updateChannelIndex = _updateCoordinator.CurrentChannel == UpdateChannel.Preview ? 1 : 0;
         _updateSourceIndex = (int)_updateCoordinator.CurrentSource;
+        ResetCustomBackgroundCommand = new RelayCommand(() => CustomBackgroundPath = null, () => HasCustomBackground);
         OpenDataFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.DataRoot));
         OpenLogsFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.LogsDirectory));
         OpenInstallFolderCommand = new RelayCommand(() => OpenFolder(AppContext.BaseDirectory));
@@ -64,6 +69,8 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>第三方游戏插件管理（读 plugin.json，不加载插件代码）。</summary>
     public PluginsViewModel Plugins { get; }
+
+    public RelayCommand ResetCustomBackgroundCommand { get; }
 
     public RelayCommand OpenDataFolderCommand { get; }
 
@@ -193,6 +200,58 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     public bool HasUrlProtocolMessage => UrlProtocolMessage.Length > 0;
+
+    public string? CustomBackgroundPath
+    {
+        get => _customBackgroundPath;
+        set
+        {
+            var normalized = NormalizeOptionalPath(value);
+            if (SetProperty(ref _customBackgroundPath, normalized))
+            {
+                OnPropertyChanged(nameof(HasCustomBackground));
+                OnPropertyChanged(nameof(CustomBackgroundDisplayName));
+                ResetCustomBackgroundCommand.NotifyCanExecuteChanged();
+                SaveNow();
+            }
+        }
+    }
+
+    public bool HasCustomBackground => !string.IsNullOrWhiteSpace(_customBackgroundPath);
+
+    public string CustomBackgroundDisplayName
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_customBackgroundPath))
+            {
+                return string.Empty;
+            }
+
+            var name = Path.GetFileName(_customBackgroundPath) is { Length: > 0 } fileName
+                ? fileName
+                : _customBackgroundPath;
+
+            return GameBackgroundService.TryCreateCustomBackground(_customBackgroundPath) is null
+                ? $"{name}（文件不可用，已回退默认背景）"
+                : name;
+        }
+    }
+
+    public bool UseSingleBackground
+    {
+        get => _useSingleBackground;
+        set
+        {
+            if (SetProperty(ref _useSingleBackground, value))
+            {
+                SaveNow();
+            }
+        }
+    }
+
+    private static string? NormalizeOptionalPath(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     public string VersionText { get; } = "版本 " + (
         typeof(SettingsViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -381,6 +440,8 @@ public sealed class SettingsViewModel : ObservableObject
             _data.Preferences.DebugMode = _debugMode;
             _data.Preferences.EnableUrlProtocol = _enableUrlProtocol;
             _data.Preferences.Theme = ThemeNames.FromIndex(_themeIndex);
+            _data.Preferences.CustomBackgroundPath = _customBackgroundPath;
+            _data.Preferences.UseSingleBackground = _useSingleBackground;
             _data.SavePreferences();
             Saved?.Invoke();
         }

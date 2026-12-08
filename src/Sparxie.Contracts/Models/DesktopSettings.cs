@@ -40,4 +40,10 @@ public sealed class DesktopSettings
 
     /// <summary>注册自定义 URL 协议 sparxie://（HKCU，无需管理员权限），允许外部链接唤起或启动指定配置；默认关闭。</summary>
     public bool EnableUrlProtocol { get; set; }
+
+    /// <summary>用户自定义的本地背景文件路径（图片或视频）；为空时使用各游戏默认背景。</summary>
+    public string? CustomBackgroundPath { get; set; }
+
+    /// <summary>所有游戏共用同一张背景；开启后切换游戏不再更换背景。</summary>
+    public bool UseSingleBackground { get; set; }
 }

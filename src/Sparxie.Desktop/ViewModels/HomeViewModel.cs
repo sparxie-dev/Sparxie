@@ -56,6 +56,8 @@ public sealed class HomeViewModel : ObservableObject
         SelectProfileCommand = new ParameterRelayCommand(SelectProfile);
         LaunchCommand = new AsyncRelayCommand(LaunchAsync, () => SelectedProfile is not null && !IsLaunching && (!IsSelectedGameActive || IsSelectedGameCancelable));
         ToggleZzzLayoutModeCommand = new AsyncRelayCommand(ToggleZzzLayoutModeAsync, () => CanToggleZzzLayoutMode);
+        _appliedCustomBackgroundPath = _data.Preferences.CustomBackgroundPath;
+        _appliedUseSingleBackground = _data.Preferences.UseSingleBackground;
         Refresh();
         try
         {
@@ -317,6 +319,59 @@ public sealed class HomeViewModel : ObservableObject
     private int _backgroundIndex = -1;
     private string? _backgroundVideoPath;
     private bool _backgroundPaused;
+    private string? _appliedCustomBackgroundPath;
+    private bool _appliedUseSingleBackground;
+    private string? _brokenCustomBackgroundPath;
+    private GameBackgroundItem? _pinnedBackground;
+
+    public bool IsUsingCustomBackground => _shownBackground?.Id == GameBackgroundService.CustomBackgroundId;
+
+    private string? ActiveCustomBackgroundPath =>
+        string.Equals(_data.Preferences.CustomBackgroundPath, _brokenCustomBackgroundPath, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : _data.Preferences.CustomBackgroundPath;
+
+    public void NotifyBackgroundPreferencesChanged()
+    {
+        var customPath = _data.Preferences.CustomBackgroundPath;
+        var useSingle = _data.Preferences.UseSingleBackground;
+        if (string.Equals(customPath, _appliedCustomBackgroundPath, StringComparison.Ordinal)
+            && useSingle == _appliedUseSingleBackground)
+        {
+            return;
+        }
+
+        if (!string.Equals(customPath, _appliedCustomBackgroundPath, StringComparison.Ordinal))
+        {
+            _brokenCustomBackgroundPath = null;
+        }
+
+        if (!useSingle)
+        {
+            _pinnedBackground = null;
+        }
+        else if (_pinnedBackground is null && _shownBackground is { } current
+            && current.Id != GameBackgroundService.CustomBackgroundId)
+        {
+            _pinnedBackground = current;
+        }
+
+        _appliedCustomBackgroundPath = customPath;
+        _appliedUseSingleBackground = useSingle;
+        _ = LoadBackgroundAsync(SelectedGame);
+    }
+
+    /// <summary>自定义背景文件在渲染或解码失败时静默回退到游戏默认背景（不清除用户配置路径）。</summary>
+    public void FallbackFromBrokenCustomBackground()
+    {
+        if (!IsUsingCustomBackground || string.IsNullOrWhiteSpace(_data.Preferences.CustomBackgroundPath))
+        {
+            return;
+        }
+
+        _brokenCustomBackgroundPath = _data.Preferences.CustomBackgroundPath;
+        _ = LoadBackgroundAsync(SelectedGame);
+    }
 
     private string? _backgroundThemePath;
 
@@ -387,17 +442,41 @@ public sealed class HomeViewModel : ObservableObject
     {
         try
         {
-            // 先立即显示该游戏上次的缓存背景，再后台检查官方是否换图。
-            var cached = _backgrounds.GetCachedBackgrounds(game);
-            if (cached.Count > 0 && SelectedGame == game)
+            if (GameBackgroundService.TryCreateCustomBackground(ActiveCustomBackgroundPath) is { } custom)
+            {
+                if (SelectedGame == game)
+                {
+                    ApplyBackgrounds(game, [custom]);
+                }
+
+                return;
+            }
+
+            if (_data.Preferences.UseSingleBackground
+                && GameBackgroundService.ResolveEffectiveBackgrounds([], null, true, null, _pinnedBackground) is { Count: > 0 } kept)
+            {
+                if (SelectedGame == game)
+                {
+                    ApplyBackgrounds(game, kept);
+                }
+
+                return;
+            }
+
+            _pinnedBackground = null;
+
+            // 先立即显示该游戏上次的缓存背景，再后台检查官方是否换图；
+            // 若刚清掉或回退了自定义背景且本地无缓存，也立刻清空旧自定义图，避免等待网络超时期间画面滞留。
+            var cached = ResolveAndPin(game, _backgrounds.GetCachedBackgrounds(game));
+            if (SelectedGame == game && (cached.Count > 0 || IsUsingCustomBackground))
             {
                 ApplyBackgrounds(game, cached);
             }
 
-            var items = await _backgrounds.GetBackgroundsAsync(game).ConfigureAwait(true);
+            var remote = await _backgrounds.GetBackgroundsAsync(game).ConfigureAwait(true);
             if (SelectedGame == game)
             {
-                ApplyBackgrounds(game, items);
+                ApplyBackgrounds(game, ResolveAndPin(game, remote));
             }
         }
         catch
@@ -407,6 +486,19 @@ public sealed class HomeViewModel : ObservableObject
                 ApplyBackgrounds(game, []);
             }
         }
+    }
+
+    private IReadOnlyList<GameBackgroundItem> ResolveAndPin(GameKey game, IReadOnlyList<GameBackgroundItem> source)
+    {
+        var useSingle = _data.Preferences.UseSingleBackground;
+        var resolved = GameBackgroundService.ResolveEffectiveBackgrounds(
+            source, ActiveCustomBackgroundPath, useSingle, _backgrounds.GetSelectedId(game), _pinnedBackground);
+        if (useSingle && resolved.Count > 0 && resolved[0].Id != GameBackgroundService.CustomBackgroundId)
+        {
+            _pinnedBackground = resolved[0];
+        }
+
+        return resolved;
     }
 
     private void ApplyBackgrounds(GameKey game, IReadOnlyList<GameBackgroundItem> items)
@@ -461,7 +553,7 @@ public sealed class HomeViewModel : ObservableObject
         }
 
         _shownBackground = item;
-        BackgroundPath = item?.ImagePath;
+        BackgroundPath = string.IsNullOrEmpty(item?.ImagePath) ? null : item.ImagePath;
         BackgroundThemePath = item?.ThemePath;
         BackgroundVideoPath = null;
         OnPropertyChanged(nameof(HasBackgroundVideo));

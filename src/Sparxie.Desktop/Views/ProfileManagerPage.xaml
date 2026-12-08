@@ -39,7 +39,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                 <!-- 返回放在页面内容里（不在标题栏）：带文字的玻璃胶囊，44px 高，好点。 -->
-                <Button Height="44" MinWidth="88" Padding="14,0" CornerRadius="22" Command="{Binding ShowHomeCommand}"
+                <Button x:Name="BackButton" Height="44" MinWidth="88" Padding="14,0" CornerRadius="22" Command="{Binding ShowHomeCommand}"
                         Background="{ThemeResource GlassOverlayBrush}"
                         BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1"
                         ToolTipService.ToolTip="返回主页" AutomationProperties.Name="返回主页">
@@ -51,6 +51,7 @@
                 <TextBlock Text="{Binding Profiles.ScopeTitle}" Style="{StaticResource PageTitle}" VerticalAlignment="Center" />
             </StackPanel>
             <ListView x:Name="ProfileTabs" Grid.Column="1" SelectionMode="Single" VerticalAlignment="Center" MinHeight="48"
+                      AutomationProperties.Name="配置列表"
                       ItemsSource="{Binding Profiles.Profiles}"
                       SelectedItem="{Binding Profiles.SelectedProfile, Mode=TwoWay}"
                       ScrollViewer.HorizontalScrollMode="Enabled"
@@ -81,7 +82,7 @@
                 </Button>
                 <!-- 更多：复制 / 删除放在这里（删除只有存在多套配置时才出现），避免误触也不占表单位置。 -->
                 <Button Width="48" Height="48" Padding="0"
-                        AutomationProperties.Name="更多" ToolTipService.ToolTip="更多">
+                        AutomationProperties.Name="更多配置操作" ToolTipService.ToolTip="更多配置操作">
                     <FontIcon Glyph="&#xE712;" FontSize="16" />
                     <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="MoreMenuOpening">
@@ -137,7 +138,7 @@
                                                      Text="{Binding ExecutablePath, Mode=TwoWay}" KeyDown="CommitOnEnter"
                                                      ToolTipService.ToolTip="{Binding ExecutablePath}" />
                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <Button MinHeight="40" Padding="14,0"
+                                                <Button MinHeight="44" Padding="14,0"
                                                         Click="AutoFindExecutableClick"
                                                         AutomationProperties.Name="自动查找游戏 EXE 路径"
                                                        >
@@ -146,7 +147,7 @@
                                                         <TextBlock Text="自动查找" />
                                                     </StackPanel>
                                                 </Button>
-                                                <Button MinHeight="40" Padding="14,0"
+                                                <Button MinHeight="44" Padding="14,0"
                                                         Click="BrowseExecutableClick"
                                                         AutomationProperties.Name="浏览游戏 EXE 路径"
                                                        >
@@ -198,6 +199,7 @@
                                                       IsOn="{Binding FpsUnlockEnabled, Mode=TwoWay}"
                                                       AutomationProperties.Name="启用 FPS 解锁" />
                                         <controls:NumberStepper Grid.Column="2" VerticalAlignment="Center"
+                                                                Label="目标帧率"
                                                                 Minimum="10" Maximum="1000" Step="1"
                                                                 IsEnabled="{Binding FpsUnlockEnabled}"
                                                                 Value="{Binding TargetFps, Mode=TwoWay}" />
@@ -217,6 +219,7 @@
                                                       IsOn="{Binding BackgroundFpsLimitEnabled, Mode=TwoWay}"
                                                       AutomationProperties.Name="启用后台帧率限制" />
                                         <controls:NumberStepper Grid.Column="2" VerticalAlignment="Center"
+                                                                Label="后台帧率"
                                                                 Minimum="10" Maximum="1000" Step="1"
                                                                 IsEnabled="{Binding BackgroundFpsLimitEnabled}"
                                                                 Value="{Binding BackgroundFps, Mode=TwoWay}" />
@@ -239,13 +242,13 @@
                                                           AutomationProperties.Name="跟随游戏内帧率档位" />
                                             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
                                                 <TextBlock Text="30 档" Style="{StaticResource CaptionText}" />
-                                                <controls:NumberStepper Minimum="10" Maximum="1000" Step="1"
+                                                <controls:NumberStepper Label="30 档帧率" Minimum="10" Maximum="1000" Step="1"
                                                                         IsEnabled="{Binding GenshinFollowInGamePreset}"
                                                                         Value="{Binding GenshinPreset30Fps, Mode=TwoWay}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="2">
                                                 <TextBlock Text="60 档" Style="{StaticResource CaptionText}" />
-                                                <controls:NumberStepper Minimum="10" Maximum="1000" Step="1"
+                                                <controls:NumberStepper Label="60 档帧率" Minimum="10" Maximum="1000" Step="1"
                                                                         IsEnabled="{Binding GenshinFollowInGamePreset}"
                                                                         Value="{Binding GenshinPreset60Fps, Mode=TwoWay}" />
                                             </StackPanel>
@@ -269,6 +272,7 @@
                                                       IsOn="{Binding GenshinTouchUiScaleOverrideEnabled, Mode=TwoWay}"
                                                       AutomationProperties.Name="启用触控 UI 缩放覆盖" />
                                         <controls:NumberStepper Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Right"
+                                                                Label="触控 UI 缩放"
                                                                 Margin="0,8,0,0" Minimum="100" Maximum="500" Step="5"
                                                                 IsEnabled="{Binding GenshinTouchUiScaleOverrideEnabled}"
                                                                 Value="{Binding GenshinTouchUiScalePercent, Mode=TwoWay}" />
@@ -295,7 +299,7 @@
                                              Text="{Binding ExecutablePath, Mode=TwoWay}" KeyDown="CommitOnEnter"
                                              ToolTipService.ToolTip="{Binding ExecutablePath}" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button MinHeight="40" Padding="14,0"
+                                        <Button MinHeight="44" Padding="14,0"
                                                 Click="AutoFindExecutableClick"
                                                 AutomationProperties.Name="自动查找游戏 EXE 路径"
                                                >
@@ -304,7 +308,7 @@
                                                 <TextBlock Text="自动查找" />
                                             </StackPanel>
                                         </Button>
-                                        <Button MinHeight="40" Padding="14,0"
+                                        <Button MinHeight="44" Padding="14,0"
                                                 Click="BrowseExecutableClick"
                                                 AutomationProperties.Name="浏览游戏 EXE 路径"
                                                >
@@ -351,7 +355,7 @@
                                            Foreground="{ThemeResource SystemFillColorCautionBrush}" Margin="0,-4,0,0"
                                            Visibility="{Binding DataContext.Profiles.HasZzzLayoutHint, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button MinHeight="40" Padding="14,0" Click="ExportZzzLayoutClick"
+                                    <Button MinHeight="44" Padding="14,0" Click="ExportZzzLayoutClick"
                                             IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
                                             AutomationProperties.Name="导出移动端自定义布局">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -359,7 +363,7 @@
                                             <TextBlock Text="导出布局…" />
                                         </StackPanel>
                                     </Button>
-                                    <Button MinHeight="40" Padding="14,0" Click="ImportZzzLayoutClick"
+                                    <Button MinHeight="44" Padding="14,0" Click="ImportZzzLayoutClick"
                                             IsEnabled="{Binding DataContext.Profiles.CanManageZzzLayout, ElementName=ProfileRoot}"
                                             AutomationProperties.Name="导入并覆盖移动端自定义布局">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -394,6 +398,7 @@
                                                         <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
                                                     </StackPanel>
                                                     <controls:NumberStepper Grid.Column="1" VerticalAlignment="Center"
+                                                                            Label="{Binding Label}"
                                                                             Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Step="{Binding Step}"
                                                                             Value="{Binding NumberValue, Mode=TwoWay}" />
                                                 </Grid>
@@ -405,7 +410,7 @@
                                                          Visibility="{Binding IsText, Converter={StaticResource BoolToVisibilityConverter}}" />
                                                 <TextBlock Text="{Binding Hint}" Style="{StaticResource CaptionText}" TextWrapping="Wrap"
                                                            Visibility="{Binding HasHint, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                                <HyperlinkButton Content="恢复默认" Padding="0" Command="{Binding ResetCommand}"
+                                                <HyperlinkButton Content="恢复默认" MinHeight="36" Padding="4,6" Command="{Binding ResetCommand}"
                                                                  Visibility="{Binding CanReset, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                  AutomationProperties.Name="恢复该项默认值" />
                                             </StackPanel>
@@ -413,7 +418,7 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                                 <Button Content="全部恢复默认" Command="{Binding ResetPluginFieldsCommand}" IsEnabled="{Binding CanResetPluginFields}"
-                                        HorizontalAlignment="Left" MinHeight="40" AutomationProperties.Name="全部恢复默认" />
+                                        HorizontalAlignment="Left" MinHeight="44" AutomationProperties.Name="全部恢复默认" />
                             </StackPanel>
                         </Border>
                         <views:LaunchSettingsCard />

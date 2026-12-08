@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Sparxie.Desktop.Controls;
@@ -20,10 +21,15 @@ public sealed partial class NumberStepper : UserControl
     public static readonly DependencyProperty StepProperty = DependencyProperty.Register(
         nameof(Step), typeof(double), typeof(NumberStepper), new PropertyMetadata(1.0));
 
+    public static readonly DependencyProperty LabelProperty = DependencyProperty.Register(
+        nameof(Label), typeof(string), typeof(NumberStepper),
+        new PropertyMetadata(string.Empty, (d, _) => ((NumberStepper)d).SyncAccessibility()));
+
     public NumberStepper()
     {
         InitializeComponent();
         SyncBox();
+        SyncAccessibility();
     }
 
     public double Value
@@ -48,6 +54,30 @@ public sealed partial class NumberStepper : UserControl
     {
         get => (double)GetValue(StepProperty);
         set => SetValue(StepProperty, value);
+    }
+
+    public string Label
+    {
+        get => (string)GetValue(LabelProperty);
+        set => SetValue(LabelProperty, value);
+    }
+
+    private void SyncAccessibility()
+    {
+        if (Box is null)
+        {
+            return;
+        }
+
+        var label = Label?.Trim();
+        var hasLabel = !string.IsNullOrEmpty(label);
+        var dec = hasLabel ? $"减少{label}" : "减少";
+        var inc = hasLabel ? $"增加{label}" : "增加";
+        AutomationProperties.SetName(DecButton, dec);
+        ToolTipService.SetToolTip(DecButton, dec);
+        AutomationProperties.SetName(Box, hasLabel ? label! : "数值");
+        AutomationProperties.SetName(IncButton, inc);
+        ToolTipService.SetToolTip(IncButton, inc);
     }
 
     private void SyncBox()

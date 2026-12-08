@@ -6,6 +6,8 @@ public sealed partial class HomePage : Page
 {
     public HomePage() => InitializeComponent();
 
+    public Control PrimaryFocusTarget => GameSettingsButton;
+
     /// <summary>屏幕矮时限制 Flyout 内容高度，列表在上方可用空间内滚动，避免被挤到按钮侧边。</summary>
     private void SwitcherFlyoutOpening(object? sender, object e)
     {
@@ -26,9 +28,12 @@ public sealed partial class HomePage : Page
     }
 
     private Microsoft.UI.Xaml.DispatcherTimer? _touchHideTimer;
+    private bool _stripPointerOver;
+    private bool _stripFocused;
 
     private void BackgroundStripPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        _stripPointerOver = true;
         BackgroundSwitchStrip.Opacity = 1;
         if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse)
         {
@@ -38,14 +43,33 @@ public sealed partial class HomePage : Page
 
     private void BackgroundStripPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        _stripPointerOver = false;
         // 触屏 / 触控笔没有悬停：抬手就会触发 Exited，改由定时器延迟隐藏，否则条会一闪而过。
         if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
         {
-            BackgroundSwitchStrip.Opacity = 0;
+            if (!_stripFocused)
+            {
+                BackgroundSwitchStrip.Opacity = 0;
+            }
         }
         else
         {
             RestartTouchHideTimer();
+        }
+    }
+
+    private void BackgroundStripGotFocus(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        _stripFocused = true;
+        BackgroundSwitchStrip.Opacity = 1;
+    }
+
+    private void BackgroundStripLostFocus(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        _stripFocused = false;
+        if (!_stripPointerOver)
+        {
+            BackgroundSwitchStrip.Opacity = 0;
         }
     }
 
@@ -57,7 +81,10 @@ public sealed partial class HomePage : Page
             _touchHideTimer.Tick += (_, _) =>
             {
                 _touchHideTimer.Stop();
-                BackgroundSwitchStrip.Opacity = 0;
+                if (!_stripFocused)
+                {
+                    BackgroundSwitchStrip.Opacity = 0;
+                }
             };
         }
 

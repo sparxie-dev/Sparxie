@@ -255,6 +255,102 @@ public sealed class GameBackgroundService
     /// <summary>同步返回该游戏当前应显示的背景图本地路径（记住的那张，没有就第一张）；没有缓存时返回 null。</summary>
     public string? GetCachedBackgroundPath(GameKey game) => Pick(GetCachedBackgrounds(game), GetSelectedId(game))?.ImagePath;
 
+    public const string CustomBackgroundId = "custom";
+
+    public static readonly IReadOnlyList<string> SupportedImageExtensions =
+        [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
+
+    public static readonly IReadOnlyList<string> SupportedVideoExtensions =
+        [".mp4", ".webm", ".mkv", ".mov", ".wmv"];
+
+    public static readonly IReadOnlyList<string> SupportedCustomExtensions =
+        [.. SupportedImageExtensions, .. SupportedVideoExtensions];
+
+    /// <summary>从本地自定义背景路径构造背景项；文件缺失、扩展名不支持或不可读时返回 null，由调用方静默回退默认背景。</summary>
+    public static GameBackgroundItem? TryCreateCustomBackground(string? customPath)
+    {
+        if (string.IsNullOrWhiteSpace(customPath))
+        {
+            return null;
+        }
+
+        var ext = Path.GetExtension(customPath);
+        var isImage = SupportedImageExtensions.Any(e => string.Equals(e, ext, StringComparison.OrdinalIgnoreCase));
+        var isVideo = !isImage && SupportedVideoExtensions.Any(e => string.Equals(e, ext, StringComparison.OrdinalIgnoreCase));
+        if (!isImage && !isVideo)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!File.Exists(customPath))
+            {
+                return null;
+            }
+
+            using var stream = File.OpenRead(customPath);
+            if (stream.Length <= 0)
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+
+        return isVideo
+            ? new GameBackgroundItem(CustomBackgroundId, string.Empty, customPath)
+            : new GameBackgroundItem(CustomBackgroundId, customPath, null);
+    }
+
+    /// <summary>
+    /// 解析当前应展示的背景列表：
+    /// 1) 自定义背景路径有效时优先使用该本地文件（缺失或不可读则静默回退）；
+    /// 2) 开启「只用一张背景」时，保留已锁定的单张背景或仅取当前游戏选中的一张；
+    /// 3) 其余情况返回游戏自身的全部背景。
+    /// </summary>
+    public static IReadOnlyList<GameBackgroundItem> ResolveEffectiveBackgrounds(
+        IReadOnlyList<GameBackgroundItem> gameBackgrounds,
+        string? customBackgroundPath,
+        bool useSingleBackground,
+        string? selectedId = null,
+        GameBackgroundItem? pinnedBackground = null)
+    {
+        if (TryCreateCustomBackground(customBackgroundPath) is { } custom)
+        {
+            return [custom];
+        }
+
+        if (useSingleBackground)
+        {
+            if (IsAvailable(pinnedBackground))
+            {
+                return [pinnedBackground!];
+            }
+
+            return Pick(gameBackgrounds, selectedId) is { } single ? [single] : [];
+        }
+
+        return gameBackgrounds;
+    }
+
+    private static bool IsAvailable(GameBackgroundItem? item)
+    {
+        if (item is null)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(item.ImagePath))
+        {
+            return File.Exists(item.ImagePath);
+        }
+
+        return item.HasVideo && (!Path.IsPathRooted(item.VideoUrl) || File.Exists(item.VideoUrl));
+    }
+
     /// <summary>从列表里取记住的那一项，找不到就取第一项。</summary>
     public static GameBackgroundItem? Pick(IReadOnlyList<GameBackgroundItem> items, string? selectedId) =>
         items.FirstOrDefault(item => item.Id == selectedId) ?? items.FirstOrDefault();
@@ -353,6 +449,11 @@ public sealed class GameBackgroundService
         if (string.IsNullOrWhiteSpace(item.VideoUrl))
         {
             return null;
+        }
+
+        if (Path.IsPathRooted(item.VideoUrl))
+        {
+            return File.Exists(item.VideoUrl) ? item.VideoUrl : null;
         }
 
         try

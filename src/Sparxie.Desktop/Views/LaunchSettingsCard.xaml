@@ -19,17 +19,20 @@
             <CheckBox Content="自定义分辨率" IsChecked="{Binding CustomResolution, Mode=TwoWay}"
                       IsEnabled="{Binding ResolutionControlsEnabled}" />
 
-            <ComboBox Width="160" Margin="0,8,0,0"
+            <ComboBox Width="160" MinHeight="48" Margin="0,8,0,0"
+                      AutomationProperties.Name="预设分辨率"
                       ItemsSource="{x:Bind vm:ProfileEditorViewModel.ResolutionOptions}"
                       SelectedIndex="{Binding ResolutionIndex, Mode=TwoWay}"
                       IsEnabled="{Binding PresetEnabled}" />
 
             <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,12,0,0">
-                <NumberBox Width="120" Minimum="640" Maximum="16384" SpinButtonPlacementMode="Hidden"
+                <NumberBox Width="120" MinHeight="48" Minimum="640" Maximum="16384" SpinButtonPlacementMode="Hidden"
+                           AutomationProperties.Name="自定义分辨率宽度"
                            Value="{Binding CustomWidth, Mode=TwoWay}"
                            IsEnabled="{Binding CustomEnabled}" />
                 <TextBlock Text="×" FontSize="20" VerticalAlignment="Center" Opacity="0.7" />
-                <NumberBox Width="120" Minimum="480" Maximum="16384" SpinButtonPlacementMode="Hidden"
+                <NumberBox Width="120" MinHeight="48" Minimum="480" Maximum="16384" SpinButtonPlacementMode="Hidden"
+                           AutomationProperties.Name="自定义分辨率高度"
                            Value="{Binding CustomHeight, Mode=TwoWay}"
                            IsEnabled="{Binding CustomEnabled}" />
             </StackPanel>

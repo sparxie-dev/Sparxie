@@ -21,6 +21,8 @@ public sealed partial class ProfileManagerPage : Page
     private void OnTabsPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) =>
         ProfileTabs.Focus(FocusState.Pointer);
 
+    public void FocusInitialControl() => BackButton.Focus(FocusState.Programmatic);
+
     private ProfileManagerViewModel? Profiles => (DataContext as MainWindowViewModel)?.Profiles;
 
     /// <summary>两栏所需的最小面板宽度：左栏 380 + 间距 16 + 右栏（帧率档位映射一行最宽）约 540 + 左右内边距 40。</summary>

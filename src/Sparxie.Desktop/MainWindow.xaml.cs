@@ -24,6 +24,8 @@ public sealed partial class MainWindow : Window
     private UpdateWindow? _updateWindow;
     private bool _rootLoaded;
     private string? _pendingExternalUri;
+    private Control? _focusBeforeSettings;
+    private Control? _focusBeforeProfiles;
 
     public MainWindow(MainWindowViewModel viewModel, LauncherService launcher, UpdateCoordinator? updateCoordinator = null)
     {
@@ -58,7 +60,22 @@ public sealed partial class MainWindow : Window
             {
                 ApplyTitleBarColors();
             }
+
+            if (e.PropertyName == nameof(MainWindowViewModel.IsSettingsOpen))
+            {
+                if (_viewModel.IsSettingsOpen)
+                {
+                    SettingsDrawerView.UpdateWidth(Root.ActualWidth);
+                }
+
+                HandleLayerFocusChange(_viewModel.IsSettingsOpen, ref _focusBeforeSettings, SettingsDrawerView.FocusInitialControl, () => SettingsToggleButton);
+            }
+            else if (e.PropertyName == nameof(MainWindowViewModel.IsProfilesVisible))
+            {
+                HandleLayerFocusChange(_viewModel.IsProfilesVisible, ref _focusBeforeProfiles, ProfileManagerView.FocusInitialControl, () => HomePageView.PrimaryFocusTarget);
+            }
         };
+        Root.SizeChanged += (_, e) => SettingsDrawerView.UpdateWidth(e.NewSize.Width);
         if (Content is FrameworkElement themeRoot)
         {
             themeRoot.ActualThemeChanged += (_, _) => UpdateThemeDependents();
@@ -332,6 +349,10 @@ public sealed partial class MainWindow : Window
             _videoOpened = false;
             WindowPoster.Opacity = 1;
             WindowVideo.Visibility = Visibility.Collapsed;
+            if (_viewModel.Home.IsUsingCustomBackground)
+            {
+                _viewModel.Home.FallbackFromBrokenCustomBackground();
+            }
         });
         WindowVideo.SetMediaPlayer(player);
         _hookedPlayer = player;
@@ -446,6 +467,7 @@ public sealed partial class MainWindow : Window
             WindowBackground.Source = null;
             WindowBackground.Visibility = Visibility.Collapsed;
             WindowBackgroundFade.Opacity = 0;
+            ApplyAccentAnalysis(AccentColorExtractor.DefaultAnalysis);
             return;
         }
 
@@ -502,41 +524,54 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnBackgroundImageFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (_viewModel.Home.IsUsingCustomBackground)
+        {
+            _viewModel.Home.FallbackFromBrokenCustomBackground();
+        }
+    }
+
     private async Task ApplyAccentCoreAsync(string path)
     {
-        var color = await AccentColorExtractor.ExtractAsync(path).ConfigureAwait(true);
-        DesktopLog.Write($"主题色 {color} ({path})");
-        if (Application.Current.Resources["LaunchAccentBrush"] is SolidColorBrush accent)
+        var analysis = await AccentColorExtractor.ExtractAnalysisAsync(path).ConfigureAwait(true);
+        if (!string.Equals(_viewModel.Home.BackgroundPath, path, StringComparison.Ordinal))
         {
-            accent.Color = color;
+            return;
         }
 
-        // 悬停提亮 12%、按下压暗 15%（与系统强调色的 Light1 / 深色变体同思路），保证悬停态一眼能看出。
-        SetStartButtonColors(color);
+        DesktopLog.Write($"主题色 {analysis.Accent} 亮度={analysis.AverageLuminance:F2} ({path})");
+        ApplyAccentAnalysis(analysis);
+    }
 
-        if (Application.Current.Resources["LaunchAccentHoverBrush"] is SolidColorBrush hover)
+    private void ApplyAccentAnalysis(AccentColorExtractor.Analysis analysis)
+    {
+        BrightBackgroundScrim.Opacity = analysis.ScrimOpacity;
+
+        var (accentColor, accentForeground) = AccentColorExtractor.EnsureReadablePair(analysis.Accent);
+        var (hoverColor, hoverForeground) = AccentColorExtractor.EnsureReadablePair(Mix(accentColor, Colors.White, 0.88));
+        SetBrushColor("LaunchAccentBrush", accentColor);
+        SetBrushColor("LaunchAccentForegroundBrush", accentForeground);
+        SetBrushColor("LaunchAccentHoverBrush", hoverColor);
+        SetBrushColor("LaunchAccentHoverForegroundBrush", hoverForeground);
+        SetBrushColor("LaunchAccentPressedBrush", Mix(accentColor, Colors.Black, 0.85));
+
+        var palette = AccentColorExtractor.ComputeStartButtonPalette(accentColor, analysis.IsBrightBackground);
+        SetBrushColor("StartButtonBrush", palette.Background);
+        SetBrushColor("StartButtonHoverBrush", palette.Hover);
+        SetBrushColor("StartButtonPressedBrush", palette.Pressed);
+        SetBrushColor("StartButtonForegroundBrush", palette.Foreground);
+        SetBrushColor("StartButtonHoverForegroundBrush", palette.HoverForeground);
+        SetBrushColor("StartButtonPressedForegroundBrush", palette.PressedForeground);
+
+        ApplySystemAccent(accentColor);
+    }
+
+    private static void SetBrushColor(string key, Windows.UI.Color color)
+    {
+        if (Application.Current.Resources[key] is SolidColorBrush brush)
         {
-            hover.Color = Mix(color, Colors.White, 0.88);
-            // 悬停色更亮，文字色必须按悬停色重新选，否则白字压在浅色上看不清。
-            if (Application.Current.Resources["LaunchAccentHoverForegroundBrush"] is SolidColorBrush hoverFore)
-            {
-                var hoverLuma = (0.299 * hover.Color.R + 0.587 * hover.Color.G + 0.114 * hover.Color.B) / 255.0;
-                hoverFore.Color = hoverLuma > 0.55 ? Windows.UI.Color.FromArgb(0xFF, 0x14, 0x16, 0x1A) : Colors.White;
-            }
-        }
-
-        if (Application.Current.Resources["LaunchAccentPressedBrush"] is SolidColorBrush pressed)
-        {
-            pressed.Color = Mix(color, Colors.Black, 0.85);
-        }
-
-        ApplySystemAccent(color);
-
-        // 相对亮度高的主色配深色字，否则白字。
-        var luma = (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255.0;
-        if (Application.Current.Resources["LaunchAccentForegroundBrush"] is SolidColorBrush fore)
-        {
-            fore.Color = luma > 0.62 ? Windows.UI.Color.FromArgb(0xFF, 0x14, 0x16, 0x1A) : Colors.White;
+            brush.Color = color;
         }
     }
 
@@ -621,22 +656,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void SetStartButtonColors(Windows.UI.Color back)
-    {
-        var res = Application.Current.Resources;
-        void Set(string key, Windows.UI.Color c)
-        {
-            if (res[key] is SolidColorBrush brush)
-            {
-                brush.Color = c;
-            }
-        }
-
-        Set("StartButtonBrush", AccentColorExtractor.WithSv(back, 0.42, 0.97));
-        Set("StartButtonHoverBrush", AccentColorExtractor.WithSv(back, 0.52, 0.90));
-        Set("StartButtonPressedBrush", AccentColorExtractor.WithSv(back, 0.58, 0.80));
-    }
-
     private static Windows.UI.Color Mix(Windows.UI.Color input, Windows.UI.Color blend, double percent) =>
         Windows.UI.Color.FromArgb(
             255,
@@ -655,6 +674,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 有打开的弹窗、下拉框或 Flyout 时，让 Esc 先关闭最上层浮层，不误关抽屉或设置页。
+        if (Root.XamlRoot is { } xamlRoot && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 0)
+        {
+            return;
+        }
+
         if (_viewModel.IsSettingsOpen)
         {
             _viewModel.CloseSettingsCommand.Execute(null);
@@ -666,6 +691,38 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
         }
     }
+
+    private void HandleLayerFocusChange(bool opened, ref Control? savedFocus, Action focusInside, Func<Control?> fallback)
+    {
+        if (opened)
+        {
+            savedFocus = Root.XamlRoot is { } xamlRoot ? FocusManager.GetFocusedElement(xamlRoot) as Control : null;
+            DispatcherQueue.TryEnqueue(() => focusInside());
+            return;
+        }
+
+        var restore = savedFocus;
+        savedFocus = null;
+        DispatcherQueue.TryEnqueue(() => RestoreFocus(restore, fallback()));
+    }
+
+    private void RestoreFocus(Control? preferred, Control? fallback)
+    {
+        if (CanFocus(preferred) && preferred!.Focus(FocusState.Programmatic))
+        {
+            return;
+        }
+
+        if (CanFocus(fallback) && fallback!.Focus(FocusState.Programmatic))
+        {
+            return;
+        }
+
+        Root.Focus(FocusState.Programmatic);
+    }
+
+    private static bool CanFocus(Control? control) =>
+        control is { IsLoaded: true, IsEnabled: true, Visibility: Visibility.Visible, IsTabStop: true };
 
     private bool _sized;
 

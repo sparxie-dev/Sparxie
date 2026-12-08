@@ -53,6 +53,8 @@
             <SolidColorBrush x:Key="StartButtonHoverBrush" Color="#FFE8C96A" />
             <SolidColorBrush x:Key="StartButtonPressedBrush" Color="#FFD6B552" />
             <SolidColorBrush x:Key="StartButtonForegroundBrush" Color="#FF2B2118" />
+            <SolidColorBrush x:Key="StartButtonHoverForegroundBrush" Color="#FF2B2118" />
+            <SolidColorBrush x:Key="StartButtonPressedForegroundBrush" Color="#FF2B2118" />
             <SolidColorBrush x:Key="LaunchAccentPressedBrush" Color="#FF4D75CC" />
             <CornerRadius x:Key="PanelRadius">20</CornerRadius>
             <CornerRadius x:Key="CardRadius">14</CornerRadius>
