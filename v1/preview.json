@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "channel": "preview",
+  "version": "0.4.0-preview.1",
+  "published_at": "2026-12-16T20:47:22Z",
+  "min_auto_update_version": "0.2.0",
+  "disable_auto_update": false,
+  "release_page": "https://github.com/sparxie-dev/Sparxie/releases/tag/v0.4.0-preview.1",
+  "full_package": {
+    "file_name": "Sparxie-desktop-0.4.0-preview.1-win-x64.zip",
+    "url": "https://github.com/sparxie-dev/Sparxie/releases/download/v0.4.0-preview.1/Sparxie-desktop-0.4.0-preview.1-win-x64.zip",
+    "size": 88074649,
+    "sha256": "7f97d723117710f6b9ae9f288b06408c8ffa3dfe0cb21883fedb3d7e4678618c",
+    "shell_sha256": "e6cbfa58211ce05a406fea388fa36f6c9dcfe4be224121c7157f62963b03d222"
+  },
+  "diffs": {
+    "0.3.0": {
+      "file_name": "Sparxie-diff-0.3.0-to-0.4.0-preview.1-win-x64.hdiff",
+      "url": "https://github.com/sparxie-dev/Sparxie/releases/download/v0.4.0-preview.1/Sparxie-diff-0.3.0-to-0.4.0-preview.1-win-x64.hdiff",
+      "size": 3304836,
+      "sha256": "1e383638af2fff974257387f3fbd980bbe8fb958b1b88e24364d3ec048cf5935"
+    },
+    "0.2.1": {
+      "file_name": "Sparxie-diff-0.2.1-to-0.4.0-preview.1-win-x64.hdiff",
+      "url": "https://github.com/sparxie-dev/Sparxie/releases/download/v0.4.0-preview.1/Sparxie-diff-0.2.1-to-0.4.0-preview.1-win-x64.hdiff",
+      "size": 23362192,
+      "sha256": "61ce627fe6e220b81fca95f00ff8b4304e95122a69ec22497be6c8af2394de4b"
+    },
+    "0.2.0": {
+      "file_name": "Sparxie-diff-0.2.0-to-0.4.0-preview.1-win-x64.hdiff",
+      "url": "https://github.com/sparxie-dev/Sparxie/releases/download/v0.4.0-preview.1/Sparxie-diff-0.2.0-to-0.4.0-preview.1-win-x64.hdiff",
+      "size": 23371459,
+      "sha256": "f29343c56c1585b8063addc19ca5df6ea31ff0dc03cf260abe4051a9ab8d5207"
+    }
+  },
+  "changelog": "## v0.4.0-preview.1\n\n常规更新与问题修复。"
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "mirrors": [
+    {
+      "id": "gh-proxy",
+      "name": "加速镜像 1",
+      "prefix": "https://gh-proxy.com/",
+      "priority": 1
+    },
+    {
+      "id": "ghfast",
+      "name": "加速镜像 2",
+      "prefix": "https://ghfast.top/",
+      "priority": 2
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "prefix": "",
+      "priority": 100
+    }
+  ]
+}
