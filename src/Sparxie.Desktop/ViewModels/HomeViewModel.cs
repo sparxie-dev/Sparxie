@@ -13,6 +13,7 @@ public sealed class HomeViewModel : ObservableObject
     private readonly DesktopDataService _data;
     private readonly LauncherService _launcher;
     private readonly PlaytimeStore _playtimeStore;
+    private readonly IStarwardPlaytimeReader? _starwardPlaytimeReader;
     private readonly ZzzMobileLayoutLibrary _zzzLayoutLibrary;
     private readonly Func<(int Width, int Height)>? _primaryDisplaySizeProvider;
     private readonly TimeProvider _timeProvider;
@@ -61,8 +62,9 @@ public sealed class HomeViewModel : ObservableObject
         Func<GameProfile, Task>? externalLaunchHandler = null,
         Func<GameKey, bool>? runningDetector = null,
         ZzzMobileLayoutLibrary? zzzLayoutLibrary = null,
-        Func<(int Width, int Height)>? primaryDisplaySizeProvider = null)
-        : this(data, launcher, playtimeStore, timeProvider, registry, openUri, externalLaunchHandler, runningDetector, backgrounds: null, enqueue: null, zzzLayoutLibrary, primaryDisplaySizeProvider)
+        Func<(int Width, int Height)>? primaryDisplaySizeProvider = null,
+        IStarwardPlaytimeReader? starwardPlaytimeReader = null)
+        : this(data, launcher, playtimeStore, timeProvider, registry, openUri, externalLaunchHandler, runningDetector, backgrounds: null, enqueue: null, zzzLayoutLibrary, primaryDisplaySizeProvider, starwardPlaytimeReader)
     {
     }
 
@@ -71,7 +73,7 @@ public sealed class HomeViewModel : ObservableObject
         LauncherService launcher,
         Services.GameBackgroundService backgrounds,
         Action<Action>? enqueue = null)
-        : this(data, launcher, playtimeStore: null, timeProvider: null, registry: null, openUri: null, externalLaunchHandler: null, runningDetector: null, backgrounds, enqueue, zzzLayoutLibrary: null, primaryDisplaySizeProvider: null)
+        : this(data, launcher, playtimeStore: null, timeProvider: null, registry: null, openUri: null, externalLaunchHandler: null, runningDetector: null, backgrounds, enqueue, zzzLayoutLibrary: null, primaryDisplaySizeProvider: null, starwardPlaytimeReader: null)
     {
     }
 
@@ -87,12 +89,14 @@ public sealed class HomeViewModel : ObservableObject
         Services.GameBackgroundService? backgrounds,
         Action<Action>? enqueue,
         ZzzMobileLayoutLibrary? zzzLayoutLibrary,
-        Func<(int Width, int Height)>? primaryDisplaySizeProvider)
+        Func<(int Width, int Height)>? primaryDisplaySizeProvider,
+        IStarwardPlaytimeReader? starwardPlaytimeReader)
     {
         _data = data;
         _launcher = launcher;
         var dataDir = Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot;
         _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(dataDir, "playtime.json"));
+        _starwardPlaytimeReader = starwardPlaytimeReader;
         _zzzLayoutLibrary = zzzLayoutLibrary ?? new ZzzMobileLayoutLibrary(Path.Combine(dataDir, "zzz-layouts"));
         _primaryDisplaySizeProvider = primaryDisplaySizeProvider;
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -671,26 +675,32 @@ public sealed class HomeViewModel : ObservableObject
         : $"{FormatGame(new GameKey(SelectedProfile.Game))} · {SelectedProfile.ExecutablePath}";
 
     private string _currentProfilePlaytime = string.Empty;
+    private string _currentProfilePlaytimeTooltip = string.Empty;
 
-    /// <summary>当前选中配置的累计游玩时长（0 秒为空串，主页自动隐藏）。</summary>
+    /// <summary>当前选中配置的累计游玩时长（0 秒为空串，主页自动隐藏；同步到 Starward 时区分触屏与总计）。</summary>
     public string CurrentProfilePlaytime => _currentProfilePlaytime;
 
     public bool HasCurrentProfilePlaytime => _currentProfilePlaytime.Length > 0;
 
-    public string CurrentProfilePlaytimeTooltip => HasCurrentProfilePlaytime
-        ? $"已游玩 {_currentProfilePlaytime}"
-        : string.Empty;
+    public string CurrentProfilePlaytimeTooltip => _currentProfilePlaytimeTooltip;
 
     private void RefreshPlaytime(long? knownSeconds = null)
     {
-        var seconds = knownSeconds ?? (SelectedProfile is { } profile ? _playtimeStore.Get(profile.Id).TotalSeconds : 0);
-        var formatted = PlaytimeStore.FormatDuration(seconds);
-        if (string.Equals(_currentProfilePlaytime, formatted, StringComparison.Ordinal))
+        var profile = SelectedProfile;
+        var touchSeconds = knownSeconds ?? (profile is not null ? _playtimeStore.Get(profile.Id).TotalSeconds : 0);
+        var starwardSeconds = profile is not null
+            ? _starwardPlaytimeReader?.TryGetTotalSeconds(profile.Game, profile.ExecutablePath, _registry)
+            : null;
+        var formatted = PlaytimeStore.FormatDualDisplay(touchSeconds, starwardSeconds, prefixSingleWithLabel: false);
+        var tooltip = PlaytimeStore.FormatDualTooltip(touchSeconds, starwardSeconds);
+        if (string.Equals(_currentProfilePlaytime, formatted, StringComparison.Ordinal)
+            && string.Equals(_currentProfilePlaytimeTooltip, tooltip, StringComparison.Ordinal))
         {
             return;
         }
 
         _currentProfilePlaytime = formatted;
+        _currentProfilePlaytimeTooltip = tooltip;
         OnPropertyChanged(nameof(CurrentProfilePlaytime));
         OnPropertyChanged(nameof(HasCurrentProfilePlaytime));
         OnPropertyChanged(nameof(CurrentProfilePlaytimeTooltip));
@@ -1444,7 +1454,16 @@ public sealed class HomeViewModel : ObservableObject
             }
         }
 
+        _starwardPlaytimeReader?.InvalidateCache();
         tracker.Complete();
+        if (_dispatcher is { } dispatcher)
+        {
+            dispatcher.TryEnqueue(() => RefreshPlaytime());
+        }
+        else
+        {
+            RefreshPlaytime();
+        }
     }
 
     private async Task ToggleZzzLayoutModeAsync()

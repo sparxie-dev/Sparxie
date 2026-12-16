@@ -14,6 +14,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
 {
     private readonly DesktopDataService _data;
     private readonly PlaytimeStore _playtimeStore;
+    private readonly IStarwardPlaytimeReader? _starwardPlaytimeReader;
     private readonly ZzzMobileLayoutLibrary _zzzLayoutLibrary;
     private readonly Func<(int Width, int Height)>? _primaryDisplaySizeProvider;
     private ProfileEditorViewModel? _selectedProfile;
@@ -34,11 +35,13 @@ public sealed class ProfileManagerViewModel : ObservableObject
         IGameRegistry? registry = null,
         PlaytimeStore? playtimeStore = null,
         ZzzMobileLayoutLibrary? zzzLayoutLibrary = null,
-        Func<(int Width, int Height)>? primaryDisplaySizeProvider = null)
+        Func<(int Width, int Height)>? primaryDisplaySizeProvider = null,
+        IStarwardPlaytimeReader? starwardPlaytimeReader = null)
     {
         _data = data;
         var dataDir = Path.GetDirectoryName(data.ConfigPath) ?? AppPaths.DataRoot;
         _playtimeStore = playtimeStore ?? new PlaytimeStore(Path.Combine(dataDir, "playtime.json"));
+        _starwardPlaytimeReader = starwardPlaytimeReader;
         _zzzLayoutLibrary = zzzLayoutLibrary ?? new ZzzMobileLayoutLibrary(Path.Combine(dataDir, "zzz-layouts"));
         _primaryDisplaySizeProvider = primaryDisplaySizeProvider;
         _finderEnvironment = finderEnvironment ?? new SystemGameFinderEnvironment();
@@ -75,7 +78,11 @@ public sealed class ProfileManagerViewModel : ObservableObject
         void Apply()
         {
             var match = Profiles.FirstOrDefault(item => string.Equals(item.Id, profileId, StringComparison.Ordinal));
-            match?.SetPlaytime(record.TotalSeconds);
+            if (match is not null)
+            {
+                match.SetPlaytime(record.TotalSeconds);
+                match.SetStarwardPlaytime(_starwardPlaytimeReader?.TryGetTotalSeconds(match.Game.Id, match.ExecutablePath, _registry));
+            }
         }
 
         if (_dispatcher is { } dispatcher)
@@ -342,7 +349,8 @@ public sealed class ProfileManagerViewModel : ObservableObject
             foreach (var profile in _data.Config.Profiles.Where(item => item.Game == _scope.Id))
             {
                 var seconds = playtimes.TryGetValue(profile.Id, out var record) ? record.TotalSeconds : 0;
-                Profiles.Add(Track(ProfileEditorViewModel.From(profile, seconds)));
+                var starwardSeconds = _starwardPlaytimeReader?.TryGetTotalSeconds(profile.Game, profile.ExecutablePath, _registry);
+                Profiles.Add(Track(ProfileEditorViewModel.From(profile, seconds, starwardSeconds)));
             }
         }
         finally
@@ -546,6 +554,7 @@ public sealed class ProfileManagerViewModel : ObservableObject
         if (e.PropertyName == nameof(ProfileEditorViewModel.ExecutablePath))
         {
             RenameByDetectedServer(editor);
+            editor.SetStarwardPlaytime(_starwardPlaytimeReader?.TryGetTotalSeconds(editor.Game.Id, editor.ExecutablePath, _registry));
             if (ReferenceEquals(editor, SelectedProfile) && editor.IsZzz)
             {
                 RefreshZzzAccounts();
@@ -1037,9 +1046,11 @@ public sealed class ProfileEditorViewModel : ObservableObject
 
     public string PlaytimeText => PlaytimeStore.FormatDuration(_playtimeSeconds);
 
-    public bool HasPlaytime => PlaytimeText.Length > 0;
+    private long? _starwardPlaytimeSeconds;
 
-    public string PlaytimeSummary => HasPlaytime ? $"已游玩 {PlaytimeText}" : string.Empty;
+    public string PlaytimeSummary => PlaytimeStore.FormatDualDisplay(_playtimeSeconds, _starwardPlaytimeSeconds, prefixSingleWithLabel: true);
+
+    public bool HasPlaytime => PlaytimeSummary.Length > 0;
 
     public void SetPlaytime(long totalSeconds)
     {
@@ -1051,6 +1062,19 @@ public sealed class ProfileEditorViewModel : ObservableObject
 
         _playtimeSeconds = normalized;
         OnPropertyChanged(nameof(PlaytimeText));
+        OnPropertyChanged(nameof(HasPlaytime));
+        OnPropertyChanged(nameof(PlaytimeSummary));
+    }
+
+    public void SetStarwardPlaytime(long? totalSeconds)
+    {
+        var normalized = totalSeconds is > 0 ? totalSeconds : null;
+        if (_starwardPlaytimeSeconds == normalized)
+        {
+            return;
+        }
+
+        _starwardPlaytimeSeconds = normalized;
         OnPropertyChanged(nameof(HasPlaytime));
         OnPropertyChanged(nameof(PlaytimeSummary));
     }
@@ -1314,7 +1338,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
         };
     }
 
-    public static ProfileEditorViewModel From(GameProfile profile, long playtimeSeconds = 0) => new ProfileEditorViewModel
+    public static ProfileEditorViewModel From(GameProfile profile, long playtimeSeconds = 0, long? starwardPlaytimeSeconds = null) => new ProfileEditorViewModel
     {
         Id = profile.Id,
         DisplayName = profile.DisplayName,
@@ -1331,6 +1355,7 @@ public sealed class ProfileEditorViewModel : ObservableObject
         GenshinTouchUiScaleOverrideEnabled = profile.Hoyo?.GenshinTouchUiScaleOverrideEnabled ?? false,
         GenshinTouchUiScalePercent = profile.Hoyo?.GenshinTouchUiScalePercent ?? 400,
         _playtimeSeconds = Math.Max(0, playtimeSeconds),
+        _starwardPlaytimeSeconds = starwardPlaytimeSeconds is > 0 ? starwardPlaytimeSeconds : null,
     }.WithLaunch(profile.Launch).WithPluginSettings(profile.Settings);
 
     private ProfileEditorViewModel WithPluginSettings(System.Text.Json.Nodes.JsonObject? settings)

@@ -279,6 +279,71 @@ public sealed class PlaytimeViewModelTests : IDisposable
         Assert.Equal(beforeConfig, File.ReadAllText(ConfigPath));
     }
 
+    [Fact]
+    public void 同步到Starward总时长时主页与配置页区分展示触屏与总计()
+    {
+        var (data, cn, global) = CreateData();
+        var store = new PlaytimeStore(PlaytimePath);
+        store.AddSeconds(cn.Id, 2700, DateTimeOffset.UtcNow); // 45 分钟触屏时间
+
+        var fakeStarward = new FakeStarwardPlaytimeReader(new Dictionary<string, long>
+        {
+            ["hk4e_cn"] = 36000, // 10 小时总时间
+        });
+
+        var home = new HomeViewModel(data, new LauncherService(), store, starwardPlaytimeReader: fakeStarward);
+        Assert.True(home.HasCurrentProfilePlaytime);
+        Assert.Equal("触屏 45 分钟 · 总计 10 小时", home.CurrentProfilePlaytime);
+        Assert.Equal("触屏时间 45 分钟 · 总时间 10 小时（Starward）", home.CurrentProfilePlaytimeTooltip);
+
+        var profiles = new ProfileManagerViewModel(data, playtimeStore: store, starwardPlaytimeReader: fakeStarward);
+        profiles.SetScope(GameType.Genshin);
+        Assert.Equal("触屏 45 分钟 · 总计 10 小时", profiles.SelectedProfile!.PlaytimeSummary);
+
+        // 切换到无 Starward 记录且触屏时长为 0 的配置时，不显示 0 小时占位
+        home.SelectProfileCommand.Execute(home.Profiles.First(p => p.Profile.Id == global.Id));
+        Assert.False(home.HasCurrentProfilePlaytime);
+        Assert.Equal(string.Empty, home.CurrentProfilePlaytime);
+    }
+
+    [Fact]
+    public void 仅存在Starward总时长且无触屏记录时展示总计并在无Starward时回退()
+    {
+        var (data, cn, _) = CreateData();
+        var store = new PlaytimeStore(PlaytimePath);
+        var fakeStarward = new FakeStarwardPlaytimeReader(new Dictionary<string, long>
+        {
+            ["hk4e_cn"] = 7200, // 2 小时
+        });
+
+        var home = new HomeViewModel(data, new LauncherService(), store, starwardPlaytimeReader: fakeStarward);
+        Assert.True(home.HasCurrentProfilePlaytime);
+        Assert.Equal("总计 2 小时", home.CurrentProfilePlaytime);
+        Assert.Equal("总时间 2 小时（Starward）", home.CurrentProfilePlaytimeTooltip);
+
+        // 未安装 Starward（reader 为 null）且有触屏记录时，保持原简洁单口径
+        store.AddSeconds(cn.Id, 1800, DateTimeOffset.UtcNow);
+        var homeNoStarward = new HomeViewModel(data, new LauncherService(), store);
+        Assert.Equal("30 分钟", homeNoStarward.CurrentProfilePlaytime);
+        Assert.Equal("已游玩 30 分钟", homeNoStarward.CurrentProfilePlaytimeTooltip);
+    }
+
+    private sealed class FakeStarwardPlaytimeReader(Dictionary<string, long> totals) : IStarwardPlaytimeReader
+    {
+        public int InvalidateCount { get; private set; }
+
+        public long? TryGetTotalSeconds(string? gameId, string? executablePath, Sparxie.Infrastructure.Processes.IGameRegistry? registry = null)
+        {
+            var biz = StarwardPlaytimeBridge.ResolveGameBiz(gameId, executablePath, registry);
+            return TryGetTotalSecondsByGameBiz(biz);
+        }
+
+        public long? TryGetTotalSecondsByGameBiz(string? gameBiz)
+            => gameBiz is not null && totals.TryGetValue(gameBiz, out var s) && s > 0 ? s : null;
+
+        public void InvalidateCache() => InvalidateCount++;
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 100 && !condition(); i++)

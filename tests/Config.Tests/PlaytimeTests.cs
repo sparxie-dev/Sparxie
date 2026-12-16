@@ -339,6 +339,121 @@ public sealed class PlaytimeTests : IDisposable
         Assert.False(legacy.EnableStarwardPlaytime);
     }
 
+    // ---- StarwardPlaytimeReader 只读同步 ----
+
+    [Fact]
+    public void StarwardPlaytimeReader按PlayTimeStats聚合各game_biz总时长并合并未迁移PlayTimeItem()
+    {
+        var dbPath = Path.Combine(_dir, "StarwardDatabase.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE PlayTimeStats (
+                    Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                    GameBiz TEXT NOT NULL,
+                    Pid INTEGER NOT NULL,
+                    StartTime INTEGER NOT NULL,
+                    EndTime INTEGER NOT NULL,
+                    Interruption INTEGER NOT NULL DEFAULT 0,
+                    Type INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE PlayTimeItem (
+                    TimeStamp INTEGER PRIMARY KEY,
+                    GameBiz TEXT NOT NULL,
+                    Pid INTEGER NOT NULL,
+                    State INTEGER NOT NULL,
+                    CursorPos INTEGER NOT NULL,
+                    Message TEXT
+                );
+                -- hk4e_cn: 3600s + 1800s = 5400s
+                INSERT INTO PlayTimeStats (GameBiz, Pid, StartTime, EndTime) VALUES ('hk4e_cn', 1001, 1000000, 4600000);
+                INSERT INTO PlayTimeStats (GameBiz, Pid, StartTime, EndTime) VALUES ('hk4e_cn', 1002, 5000000, 6800000);
+                -- 异常倒挂记录（EndTime < StartTime）应被忽略
+                INSERT INTO PlayTimeStats (GameBiz, Pid, StartTime, EndTime) VALUES ('hk4e_cn', 1003, 9000000, 8000000);
+                -- hk4e_global: PlayTimeStats 7200s + PlayTimeItem 未迁移会话(Pid=2002) 600s = 7800s
+                INSERT INTO PlayTimeStats (GameBiz, Pid, StartTime, EndTime) VALUES ('hk4e_global', 2001, 1000000, 8200000);
+                -- Pid=2001 已在 PlayTimeStats 中，不应重复累加
+                INSERT INTO PlayTimeItem (TimeStamp, GameBiz, Pid, State, CursorPos) VALUES (1000000, 'hk4e_global', 2001, 1, 0);
+                INSERT INTO PlayTimeItem (TimeStamp, GameBiz, Pid, State, CursorPos) VALUES (8200000, 'hk4e_global', 2001, 3, 0);
+                -- Pid=2002 未迁移，累加 600s
+                INSERT INTO PlayTimeItem (TimeStamp, GameBiz, Pid, State, CursorPos) VALUES (9000000, 'hk4e_global', 2002, 1, 0);
+                INSERT INTO PlayTimeItem (TimeStamp, GameBiz, Pid, State, CursorPos) VALUES (9600000, 'hk4e_global', 2002, 2, 0);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var reader = new StarwardPlaytimeReader(dbPath);
+        Assert.Equal(5400L, reader.TryGetTotalSeconds(GameIds.Genshin, @"D:\Games\Genshin\YuanShen.exe"));
+        Assert.Equal(7800L, reader.TryGetTotalSeconds(GameIds.Genshin, @"D:\Games\Genshin\GenshinImpact.exe"));
+        Assert.Null(reader.TryGetTotalSecondsByGameBiz("nap_cn"));
+        Assert.Null(reader.TryGetTotalSeconds("custom-plugin-game", @"D:\Games\Custom\Game.exe"));
+    }
+
+    [Fact]
+    public void StarwardPlaytimeReader在库缺失或损坏时静默降级且不创建文件()
+    {
+        var missingPath = Path.Combine(_dir, "missing.db");
+        var missingReader = new StarwardPlaytimeReader(missingPath);
+        Assert.Null(missingReader.TryGetTotalSecondsByGameBiz("hk4e_cn"));
+        Assert.False(File.Exists(missingPath));
+
+        var corruptPath = Path.Combine(_dir, "corrupt.db");
+        File.WriteAllText(corruptPath, "not a sqlite database");
+        string? logged = null;
+        var corruptReader = new StarwardPlaytimeReader(corruptPath, log: (msg, _) => logged = msg);
+        Assert.Null(corruptReader.TryGetTotalSecondsByGameBiz("hk4e_cn"));
+        Assert.NotNull(logged);
+    }
+
+    [Fact]
+    public void StarwardPlaytimeReader支持缓存与InvalidateCache刷新()
+    {
+        var dbPath = Path.Combine(_dir, "cache.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE PlayTimeStats (Id INTEGER PRIMARY KEY, GameBiz TEXT NOT NULL, Pid INTEGER NOT NULL, StartTime INTEGER NOT NULL, EndTime INTEGER NOT NULL);
+                INSERT INTO PlayTimeStats (GameBiz, Pid, StartTime, EndTime) VALUES ('nap_cn', 1, 1000, 3601000);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
+        var reader = new StarwardPlaytimeReader(dbPath, timeProvider: clock, cacheTtl: TimeSpan.FromSeconds(30));
+        Assert.Equal(3600L, reader.TryGetTotalSecondsByGameBiz("nap_cn"));
+
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO PlayTimeStats (GameBiz, Pid, StartTime, EndTime) VALUES ('nap_cn', 2, 1000, 1801000);";
+            cmd.ExecuteNonQuery();
+        }
+
+        // 缓存有效期内仍返回旧值
+        Assert.Equal(3600L, reader.TryGetTotalSecondsByGameBiz("nap_cn"));
+        // 主动失效后立刻读到新值
+        reader.InvalidateCache();
+        Assert.Equal(5400L, reader.TryGetTotalSecondsByGameBiz("nap_cn"));
+    }
+
+    [Fact]
+    public void PlaytimeStore双口径格式化区分触屏与总计并在无Starward时回退()
+    {
+        Assert.Equal("触屏 45 分钟 · 总计 10 小时", PlaytimeStore.FormatDualDisplay(2700, 36000));
+        Assert.Equal("触屏时间 45 分钟 · 总时间 10 小时（Starward）", PlaytimeStore.FormatDualTooltip(2700, 36000));
+        Assert.Equal("总计 10 小时", PlaytimeStore.FormatDualDisplay(0, 36000));
+        Assert.Equal("总时间 10 小时（Starward）", PlaytimeStore.FormatDualTooltip(0, 36000));
+        Assert.Equal("45 分钟", PlaytimeStore.FormatDualDisplay(2700, null, prefixSingleWithLabel: false));
+        Assert.Equal("已游玩 45 分钟", PlaytimeStore.FormatDualDisplay(2700, null, prefixSingleWithLabel: true));
+        Assert.Equal(string.Empty, PlaytimeStore.FormatDualDisplay(0, null));
+        Assert.Equal(string.Empty, PlaytimeStore.FormatDualDisplay(0, 0));
+    }
+
     /// <summary>可控时钟与定时器：单调时钟驱动定时器，墙钟支持独立跳时/回拨，供测试确定性验证 60 秒心跳、休眠与改表。</summary>
     private sealed class ManualTimeProvider(DateTimeOffset startUtc) : TimeProvider
     {

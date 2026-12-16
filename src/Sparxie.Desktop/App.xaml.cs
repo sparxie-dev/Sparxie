@@ -76,9 +76,14 @@ public partial class App : Application
 
         GameDirectory.Reload(); // 先读出已确认的插件游戏，主页和 Profile 校验才认识它们
         var playtimeStore = new PlaytimeStore(AppPaths.PlaytimeFilePath());
+        var starwardPlaytimeReader = new StarwardPlaytimeReader(log: static (message, ex) =>
+        {
+            if (ex is null) DesktopLog.Write(message);
+            else DesktopLog.Write(message, ex);
+        });
         var zzzLayoutLibrary = new ZzzMobileLayoutLibrary(AppPaths.ZzzLayoutsDirectory);
         var launcher = new LauncherService();
-        var homeViewModel = new HomeViewModel(data, launcher, playtimeStore, zzzLayoutLibrary: zzzLayoutLibrary);
+        var homeViewModel = new HomeViewModel(data, launcher, playtimeStore, zzzLayoutLibrary: zzzLayoutLibrary, starwardPlaytimeReader: starwardPlaytimeReader);
         var updateCoordinator = new UpdateCoordinator(data, () => homeViewModel.HasAnyActiveGame);
         var settingsPanel = new SettingsPanelState();
         var settingsViewModel = new SettingsViewModel(data, updateCoordinator, urlProtocol);
@@ -90,7 +95,7 @@ public partial class App : Application
             () => updateCoordinator.CurrentSource);
         var viewModel = new MainWindowViewModel(
             homeViewModel,
-            new ProfileManagerViewModel(data, playtimeStore: playtimeStore, zzzLayoutLibrary: zzzLayoutLibrary),
+            new ProfileManagerViewModel(data, playtimeStore: playtimeStore, zzzLayoutLibrary: zzzLayoutLibrary, starwardPlaytimeReader: starwardPlaytimeReader),
             settingsViewModel,
             settingsPanel,
             pluginMarket);

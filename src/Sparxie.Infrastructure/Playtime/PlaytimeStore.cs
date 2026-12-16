@@ -105,6 +105,46 @@ public sealed class PlaytimeStore(string path)
         return frac == 0 ? $"{whole} 小时" : $"{whole}.{frac} 小时";
     }
 
+    /// <summary>
+    /// 双口径游玩时长展示：同步到 Starward 总时长时区分「触屏」与「总计」；
+    /// 未同步到 Starward 时保持简洁单口径，0 秒返回空串供界面隐藏。
+    /// </summary>
+    public static string FormatDualDisplay(long touchSeconds, long? starwardTotalSeconds, bool prefixSingleWithLabel = false)
+    {
+        var touchText = FormatDuration(touchSeconds);
+        var totalText = starwardTotalSeconds is > 0 ? FormatDuration(starwardTotalSeconds.Value) : string.Empty;
+
+        if (totalText.Length > 0)
+        {
+            return touchText.Length > 0
+                ? $"触屏 {touchText} · 总计 {totalText}"
+                : $"总计 {totalText}";
+        }
+
+        if (touchText.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        return prefixSingleWithLabel ? $"已游玩 {touchText}" : touchText;
+    }
+
+    /// <summary>双口径游玩时长悬停提示文本。</summary>
+    public static string FormatDualTooltip(long touchSeconds, long? starwardTotalSeconds)
+    {
+        var touchText = FormatDuration(touchSeconds);
+        var totalText = starwardTotalSeconds is > 0 ? FormatDuration(starwardTotalSeconds.Value) : string.Empty;
+
+        if (totalText.Length > 0)
+        {
+            return touchText.Length > 0
+                ? $"触屏时间 {touchText} · 总时间 {totalText}（Starward）"
+                : $"总时间 {totalText}（Starward）";
+        }
+
+        return touchText.Length > 0 ? $"已游玩 {touchText}" : string.Empty;
+    }
+
     private Dictionary<string, PlaytimeRecord> LoadMapLocked()
     {
         try
