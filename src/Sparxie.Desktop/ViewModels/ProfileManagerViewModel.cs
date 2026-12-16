@@ -109,9 +109,6 @@ public sealed class ProfileManagerViewModel : ObservableObject
 
     public bool HasZzzLayoutPresets => ZzzLayoutPresets.Count > 0;
 
-    /// <summary>在本页修改共享桌面偏好（如绝区零自动布局同步）后触发，通知应用设置抽屉刷新。</summary>
-    public event Action? PreferencesChanged;
-
     public bool AutoSyncZzzMobileLayout
     {
         get => _data.Preferences.AutoSyncZzzMobileLayout;
@@ -128,7 +125,6 @@ public sealed class ProfileManagerViewModel : ObservableObject
                 _data.Preferences.AutoSyncZzzMobileLayout = value;
                 _data.SavePreferences();
                 OnPropertyChanged();
-                PreferencesChanged?.Invoke();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -139,9 +135,6 @@ public sealed class ProfileManagerViewModel : ObservableObject
             }
         }
     }
-
-    public void NotifyPreferencesChanged() =>
-        OnPropertyChanged(nameof(AutoSyncZzzMobileLayout));
 
     public string ZzzTargetResolutionSummary
     {

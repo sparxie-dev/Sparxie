@@ -351,12 +351,25 @@
                         <Border Style="{StaticResource GlassCard}"
                                 Visibility="{Binding IsZzz, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Spacing="14">
-                                <TextBlock Text="移动端自定义布局" Style="{StaticResource SectionHeading}" />
+                                <StackPanel Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <TextBlock Text="移动端自定义布局" Style="{StaticResource SectionHeading}" VerticalAlignment="Center" />
+                                        <Border Padding="8,3" CornerRadius="6" VerticalAlignment="Center"
+                                                Background="{ThemeResource GlassOverlayBrush}"
+                                                BorderBrush="{ThemeResource GlassStrokeBrush}" BorderThickness="1">
+                                            <TextBlock Text="跨配置共享 · 对全部绝区零配置生效"
+                                                       FontSize="12"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
                                 <!-- 跨配置自动切换与分辨率布局库 -->
                                 <StackPanel Spacing="10">
                                     <ToggleSwitch Header="启动时按分辨率自动切换与同步布局"
                                                   IsOn="{Binding DataContext.Profiles.AutoSyncZzzMobileLayout, ElementName=ProfileRoot, Mode=TwoWay}"
                                                   AutomationProperties.Name="绝区零启动时按分辨率自动切换与同步移动端布局" />
+                                    <TextBlock Text="此开关与下方分辨率布局库对所有绝区零配置统一生效，并非仅针对当前选中的单条配置。"
+                                               Style="{StaticResource CaptionText}" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding DataContext.Profiles.ZzzTargetResolutionSummary, ElementName=ProfileRoot}"
                                                Style="{StaticResource CaptionText}" TextWrapping="Wrap"
                                                Visibility="{Binding DataContext.Profiles.HasZzzTargetResolutionSummary, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />

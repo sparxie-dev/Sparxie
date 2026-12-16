@@ -29,8 +29,6 @@ public sealed class MainWindowViewModel : ObservableObject
         PluginMarket = pluginMarket ?? CreateDefaultPluginMarket(settings);
         Settings.Saved += Home.NotifyDebugModeChanged;
         Settings.Saved += Home.NotifyBackgroundPreferencesChanged;
-        Settings.Saved += Profiles.NotifyPreferencesChanged;
-        Profiles.PreferencesChanged += Settings.NotifyPreferencesChanged;
         Settings.Plugins.Changed += OnPluginsChanged;
         _settingsPanel = settingsPanel;
         _settingsPanel.Changed += OnSettingsPanelChanged;

@@ -17,7 +17,6 @@ public sealed class SettingsViewModel : ObservableObject
     private int _closeBehaviorIndex;
     private int _afterLaunchIndex;
     private bool _enableStarwardPlaytime;
-    private bool _autoSyncZzzMobileLayout;
     private bool _debugMode;
     private bool _enableUrlProtocol;
     private string _urlProtocolMessage = string.Empty;
@@ -43,7 +42,6 @@ public sealed class SettingsViewModel : ObservableObject
         _closeBehaviorIndex = (int)data.Preferences.ResolveCloseBehavior();
         _afterLaunchIndex = data.Preferences.ResolveAfterLaunch() == AfterLaunchBehavior.Minimize ? 1 : 0;
         _enableStarwardPlaytime = data.Preferences.EnableStarwardPlaytime;
-        _autoSyncZzzMobileLayout = data.Preferences.AutoSyncZzzMobileLayout;
         _debugMode = data.Preferences.DebugMode;
         _enableUrlProtocol = data.Preferences.EnableUrlProtocol;
         _themeIndex = ThemeNames.IndexOf(data.Preferences.Theme);
@@ -155,22 +153,6 @@ public sealed class SettingsViewModel : ObservableObject
             }
         }
     }
-
-    public bool AutoSyncZzzMobileLayout
-    {
-        get => _autoSyncZzzMobileLayout;
-        set
-        {
-            if (SetProperty(ref _autoSyncZzzMobileLayout, value))
-            {
-                SaveNow();
-            }
-        }
-    }
-
-    /// <summary>其他页面修改共享偏好后刷新本视图模型状态，不重复写盘。</summary>
-    public void NotifyPreferencesChanged() =>
-        SetProperty(ref _autoSyncZzzMobileLayout, _data.Preferences.AutoSyncZzzMobileLayout, nameof(AutoSyncZzzMobileLayout));
 
     public bool DebugMode
     {
@@ -470,7 +452,6 @@ public sealed class SettingsViewModel : ObservableObject
             _data.Preferences.CloseAction = ((CloseBehavior)_closeBehaviorIndex).ToString();
             _data.Preferences.AfterLaunch = CurrentAfterLaunch.ToString();
             _data.Preferences.EnableStarwardPlaytime = _enableStarwardPlaytime;
-            _data.Preferences.AutoSyncZzzMobileLayout = _autoSyncZzzMobileLayout;
             _data.Preferences.DebugMode = _debugMode;
             _data.Preferences.EnableUrlProtocol = _enableUrlProtocol;
             _data.Preferences.Theme = ThemeNames.FromIndex(_themeIndex);

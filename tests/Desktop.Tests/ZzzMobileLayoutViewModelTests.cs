@@ -312,11 +312,10 @@ public sealed class ZzzMobileLayoutViewModelTests : IDisposable
         profiles.SetScope(GameType.ZenlessZoneZero);
         profiles.SelectedProfile!.ExecutablePath = exe;
 
-        // 默认关闭，两端双向同步且持久化
-        Assert.False(settings.AutoSyncZzzMobileLayout);
+        // 默认关闭，修改即持久化
         Assert.False(profiles.AutoSyncZzzMobileLayout);
 
-        settings.AutoSyncZzzMobileLayout = true;
+        profiles.AutoSyncZzzMobileLayout = true;
         Assert.True(profiles.AutoSyncZzzMobileLayout);
         Assert.True(data.Preferences.AutoSyncZzzMobileLayout);
 
@@ -325,15 +324,14 @@ public sealed class ZzzMobileLayoutViewModelTests : IDisposable
         Assert.True(reloaded.Preferences.AutoSyncZzzMobileLayout);
 
         profiles.AutoSyncZzzMobileLayout = false;
-        Assert.False(settings.AutoSyncZzzMobileLayout);
+        Assert.False(profiles.AutoSyncZzzMobileLayout);
         Assert.False(data.Preferences.AutoSyncZzzMobileLayout);
 
-        // 保存失败时回滚内存值并保持两端一致
+        // 保存失败时回滚内存值
         using (new FileStream(data.ConfigPath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             profiles.AutoSyncZzzMobileLayout = true;
             Assert.False(profiles.AutoSyncZzzMobileLayout);
-            Assert.False(settings.AutoSyncZzzMobileLayout);
             Assert.False(data.Preferences.AutoSyncZzzMobileLayout);
             Assert.Contains("保存自动切换设置失败", profiles.StatusMessage);
         }
