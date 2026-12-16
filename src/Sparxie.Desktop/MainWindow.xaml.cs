@@ -291,47 +291,57 @@ public sealed partial class MainWindow : Window
         {
             UpdateWindowVideo();
         }
-        else if (e.PropertyName == nameof(HomeViewModel.IsBackgroundPaused))
+        else if (e.PropertyName is nameof(HomeViewModel.IsBackgroundPaused) or nameof(HomeViewModel.HasAnyActiveGame))
         {
             ApplyVideoPause();
         }
     }
 
+    private bool ShouldPlayVideo() =>
+        !string.IsNullOrEmpty(_viewModel.Home.BackgroundVideoPath)
+        && !_windowHidden
+        && !_viewModel.Home.IsBackgroundPaused
+        && !_viewModel.Home.HasAnyActiveGame;
+
     /// <summary>
     /// 动态背景：静音循环，盖在静态图上。
-    /// 用户暂停 = 切回对应的静态图（视频层隐藏并停止解码）；主窗口完全不可见（最小化 / 隐藏到托盘）时暂停播放，窗口回来再继续。
-    /// 视频打开前和出错时也显示静态图。
+    /// 不可见 / 暂停 / 游戏运行 / 无视频时淡入静态遮罩并在过渡后彻底释放解码器与显存；恢复时按需重建。
     /// </summary>
     private async void UpdateWindowVideo()
     {
         _videoOpened = false;
         var version = ++_videoVersion;
+        ++_releaseVersion;
         var path = _viewModel.Home.BackgroundVideoPath;
-        if (string.IsNullOrEmpty(path))
+        if (!ShouldPlayVideo() || string.IsNullOrEmpty(path))
         {
-            FadeOutAndReleaseVideo();
+            ScheduleReleaseVideo();
             return;
         }
 
+        var hadPlayer = _hookedPlayer is not null;
         // 换成另一个视频（例如两个都是动态背景的游戏之间切换）：先让静态图遮罩淡入完全盖住旧视频，
         // 再换视频源，新视频打开后遮罩淡出——这样旧视频 → 新海报 → 新视频是连续的淡入淡出，不硬切。
         WindowPoster.Opacity = 1;
         WindowVideo.Visibility = Visibility.Visible;
-        await Task.Delay(480);
-        if (version != _videoVersion)
+        if (hadPlayer)
         {
-            return;
+            await Task.Delay(480);
+            if (version != _videoVersion || !ShouldPlayVideo())
+            {
+                return;
+            }
         }
 
         try
         {
             // 播放器和事件先建好再设视频源，避免“视频打开事件比订阅还早”导致一直不播。
             var player = EnsureVideoPlayer();
-            player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(path));
+            SetVideoSource(player, path);
         }
         catch
         {
-            WindowVideo.Visibility = Visibility.Collapsed;
+            ReleaseVideoPlayer();
         }
     }
 
@@ -342,78 +352,243 @@ public sealed partial class MainWindow : Window
             return existing;
         }
 
+        // 禁用原生 IsLoopingEnabled，避免 Media Foundation EOS 路径在循环播放时持续泄漏显存。
         var player = new Windows.Media.Playback.MediaPlayer
         {
             IsMuted = true,
-            IsLoopingEnabled = true,
+            IsLoopingEnabled = false,
             AutoPlay = false,
         };
-        player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
-        {
-            _videoOpened = true;
-            ApplyVideoPause();
-        });
-        player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
-        {
-            _videoOpened = false;
-            WindowPoster.Opacity = 1;
-            WindowVideo.Visibility = Visibility.Collapsed;
-            if (_viewModel.Home.IsUsingCustomBackground)
-            {
-                _viewModel.Home.FallbackFromBrokenCustomBackground();
-            }
-        });
+        player.MediaOpened += OnVideoMediaOpened;
+        player.MediaFailed += OnVideoMediaFailed;
+        player.MediaEnded += OnVideoMediaEnded;
+        player.PlaybackSession.PositionChanged += OnVideoPositionChanged;
         WindowVideo.SetMediaPlayer(player);
         _hookedPlayer = player;
         return player;
     }
 
-    private int _videoVersion;
+    private void OnVideoMediaOpened(Windows.Media.Playback.MediaPlayer sender, object args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(_hookedPlayer, sender))
+            {
+                return;
+            }
 
-    /// <summary>按“用户是否暂停”和“窗口是否可见”决定视频层显示与播放。</summary>
+            _videoOpened = true;
+            ApplyVideoPause();
+        });
+    }
+
+    private void OnVideoMediaFailed(Windows.Media.Playback.MediaPlayer sender, Windows.Media.Playback.MediaPlayerFailedEventArgs args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(_hookedPlayer, sender))
+            {
+                return;
+            }
+
+            ReleaseVideoPlayer();
+            if (_viewModel.Home.IsUsingCustomBackground)
+            {
+                _viewModel.Home.FallbackFromBrokenCustomBackground();
+            }
+        });
+    }
+
+    private void OnVideoPositionChanged(Windows.Media.Playback.MediaPlaybackSession sender, object args)
+    {
+        try
+        {
+            var duration = sender.NaturalDuration;
+            if (duration <= TimeSpan.FromSeconds(1))
+            {
+                return;
+            }
+
+            var position = sender.Position;
+            if (position < duration - TimeSpan.FromMilliseconds(350))
+            {
+                if (position < duration - TimeSpan.FromSeconds(1))
+                {
+                    Interlocked.Exchange(ref _loopSeeking, 0);
+                }
+
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _loopSeeking, 1, 0) != 0)
+            {
+                return;
+            }
+
+            sender.Position = TimeSpan.Zero;
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _loopSeeking, 0);
+        }
+    }
+
+    private void OnVideoMediaEnded(Windows.Media.Playback.MediaPlayer sender, object args)
+    {
+        var version = _videoVersion;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(_hookedPlayer, sender) || version != _videoVersion || !ShouldPlayVideo())
+            {
+                return;
+            }
+
+            var path = _viewModel.Home.BackgroundVideoPath;
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            try
+            {
+                _videoOpened = false;
+                SetVideoSource(sender, path);
+            }
+            catch
+            {
+                ReleaseVideoPlayer();
+            }
+        });
+    }
+
+    private void SetVideoSource(Windows.Media.Playback.MediaPlayer player, string path)
+    {
+        DisposeMediaSource(player);
+        Interlocked.Exchange(ref _loopSeeking, 0);
+        player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(path));
+    }
+
+    private static void DisposeMediaSource(Windows.Media.Playback.MediaPlayer player)
+    {
+        var oldSource = player.Source as IDisposable;
+        player.Source = null;
+        oldSource?.Dispose();
+    }
+
+    private void ReleaseVideoPlayer(bool resetPosterOpacity = false)
+    {
+        ++_videoVersion;
+        ++_releaseVersion;
+        _videoOpened = false;
+        Interlocked.Exchange(ref _loopSeeking, 0);
+        if (_hookedPlayer is { } player)
+        {
+            _hookedPlayer = null;
+            try
+            {
+                player.MediaOpened -= OnVideoMediaOpened;
+                player.MediaFailed -= OnVideoMediaFailed;
+                player.MediaEnded -= OnVideoMediaEnded;
+                player.PlaybackSession.PositionChanged -= OnVideoPositionChanged;
+            }
+            catch
+            {
+                // 播放器已失效时忽略解绑异常。
+            }
+
+            try
+            {
+                player.Pause();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                DisposeMediaSource(player);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                WindowVideo.SetMediaPlayer(null);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                player.Dispose();
+            }
+            catch
+            {
+            }
+        }
+
+        WindowVideo.Visibility = Visibility.Collapsed;
+        WindowPoster.Opacity = resetPosterOpacity ? 0 : 1;
+    }
+
+    private async void ScheduleReleaseVideo()
+    {
+        var releaseVersion = ++_releaseVersion;
+        WindowPoster.Opacity = 1;
+        await Task.Delay(500);
+        if (releaseVersion != _releaseVersion || ShouldPlayVideo())
+        {
+            return;
+        }
+
+        ReleaseVideoPlayer(resetPosterOpacity: string.IsNullOrEmpty(_viewModel.Home.BackgroundVideoPath));
+    }
+
+    private int _videoVersion;
+    private int _releaseVersion;
+    private int _loopSeeking;
+
+    /// <summary>按窗口可见性、暂停状态与游戏运行状态决定视频层显示、播放或延迟释放。</summary>
     private void ApplyVideoPause()
     {
-        if (_hookedPlayer is not { } player || !_videoOpened)
+        if (!ShouldPlayVideo())
+        {
+            if (_hookedPlayer is not null)
+            {
+                ScheduleReleaseVideo();
+            }
+            else if (string.IsNullOrEmpty(_viewModel.Home.BackgroundVideoPath))
+            {
+                WindowPoster.Opacity = 0;
+            }
+
+            return;
+        }
+
+        if (_hookedPlayer is not { } player)
+        {
+            UpdateWindowVideo();
+            return;
+        }
+
+        // 仅取消挂起的延迟释放，不递增 _videoVersion，避免误伤正在 480ms 过渡中的 UpdateWindowVideo。
+        ++_releaseVersion;
+        if (!_videoOpened)
         {
             return;
         }
 
         try
         {
-            // 暂停 = 静态图遮罩淡入盖住视频；恢复 = 遮罩淡出。视频层本身不动，避免闪黑。
-            var showVideo = !_viewModel.Home.IsBackgroundPaused;
             WindowVideo.Visibility = Visibility.Visible;
-            WindowPoster.Opacity = showVideo ? 0 : 1;
-            if (showVideo && !_windowHidden)
-            {
-                player.Play();
-            }
-            else
-            {
-                player.Pause();
-            }
+            WindowPoster.Opacity = 0;
+            player.Play();
         }
         catch
         {
             // 播放器状态异常时忽略，静态图仍在。
-        }
-    }
-
-    /// <summary>当前背景没有视频了（切到静态背景 / 换游戏）：视频淡出后再释放，避免硬切。</summary>
-    private async void FadeOutAndReleaseVideo()
-    {
-        WindowPoster.Opacity = 1;
-        await Task.Delay(500);
-        if (string.IsNullOrEmpty(_viewModel.Home.BackgroundVideoPath))
-        {
-            WindowVideo.Visibility = Visibility.Collapsed;
-            if (_hookedPlayer is { } player)
-            {
-                player.Pause();
-                player.Source = null;
-            }
-
-            WindowPoster.Opacity = 0; // 遮罩和下面的静态图是同一张，复位不会有可见变化
         }
     }
 
@@ -470,11 +645,12 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWindowBackground(string? path)
     {
-        WindowPoster.Source = string.IsNullOrWhiteSpace(path) ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path));
         if (string.IsNullOrWhiteSpace(path))
         {
+            WindowPoster.Source = null;
             WindowBackground.Source = null;
             WindowBackground.Visibility = Visibility.Collapsed;
+            WindowBackgroundFade.Source = null;
             WindowBackgroundFade.Opacity = 0;
             ApplyAccentAnalysis(AccentColorExtractor.DefaultAnalysis);
             return;
@@ -483,6 +659,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var next = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path));
+            WindowPoster.Source = next;
             _ = ApplyAccentAsync(path);
             if (WindowBackground.Source is null)
             {
@@ -510,12 +687,14 @@ public sealed partial class MainWindow : Window
             {
                 WindowBackground.Source = next;
                 WindowBackgroundFade.Opacity = 0;
+                WindowBackgroundFade.Source = null;
             };
             _fade = storyboard;
             storyboard.Begin();
         }
         catch
         {
+            WindowPoster.Source = null;
             WindowBackground.Visibility = Visibility.Collapsed;
         }
     }
@@ -843,6 +1022,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosed(object sender, WindowEventArgs args)
     {
+        ReleaseVideoPlayer();
         App.ReleaseSingleInstance();
         _viewModel.Home.FlushActivePlaytime();
         _viewModel.Profiles.Flush();

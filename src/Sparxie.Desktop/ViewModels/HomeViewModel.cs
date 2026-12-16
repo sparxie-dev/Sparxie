@@ -795,7 +795,7 @@ public sealed class HomeViewModel : ObservableObject
     /// <summary>当前选中的游戏已有会话在运行（同款游戏同一时间只允许一个会话）。</summary>
     public bool IsSelectedGameActive => SelectedProfile is { } profile && (_activeGames.Contains(new GameKey(profile.Game)) || (_watchedProcess is not null && _watchedGame == new GameKey(profile.Game)));
 
-    public bool HasAnyActiveGame => _activeGames.Count > 0 || (_watchedProcess is not null && !_watchedProcess.HasExited);
+    public bool HasAnyActiveGame => _activeGames.Count > 0 || _watchedProcess is not null;
 
     /// <summary>当前选中的游戏正在等 Steam 确认：此时启动按钮变成“取消启动”。</summary>
     public bool IsSelectedGameCancelable => SelectedProfile is { } profile && _cancelableSessions.ContainsKey(new GameKey(profile.Game));
@@ -828,6 +828,7 @@ public sealed class HomeViewModel : ObservableObject
         OnPropertyChanged(nameof(HasPathIssue));
         OnPropertyChanged(nameof(PathIssueMessage));
         OnPropertyChanged(nameof(IsSelectedGameActive));
+        OnPropertyChanged(nameof(HasAnyActiveGame));
         OnPropertyChanged(nameof(IsSelectedGameCancelable));
         OnPropertyChanged(nameof(LaunchLabel));
         OnPropertyChanged(nameof(LaunchAutomationName));
