@@ -24,6 +24,7 @@ jobs:
       PYTHONIOENCODING: "utf-8"
       GH_TOKEN: ${{ github.token }}
       HDIFFPATCH_VERSION: "v4.12.0"
+      SPARXIE_WEB_TOKEN: ${{ secrets.SPARXIE_WEB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -183,10 +184,10 @@ jobs:
           Pop-Location
 
       - name: 同步静态清单到 sparxie-web 官网
-        if: ${{ secrets.SPARXIE_WEB_TOKEN != '' }}
+        if: env.SPARXIE_WEB_TOKEN != ''
         shell: pwsh
         run: |
-          git clone --depth 1 "https://x-access-token:${{ secrets.SPARXIE_WEB_TOKEN }}@github.com/sparxie-dev/sparxie-web.git" sparxie-web-sync
+          git clone --depth 1 "https://x-access-token:$($env:SPARXIE_WEB_TOKEN)@github.com/sparxie-dev/sparxie-web.git" sparxie-web-sync
           New-Item -ItemType Directory -Force -Path sparxie-web-sync/public/update/v1 | Out-Null
           Copy-Item metadata-worktree/v1/*.json sparxie-web-sync/public/update/v1/ -Force
           Push-Location sparxie-web-sync
