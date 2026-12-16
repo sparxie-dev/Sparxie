@@ -36,6 +36,7 @@ uint32_t Tar_Device = DEFAULT_DEVICE;
 uint32_t Target_set_60 = 1000;
 uint32_t Target_set_30 = 60;
 uint32_t PowerSave_target = 10;
+bool PowerSaveEnable = 1;   // 失焦节能开关：1=开启（默认，保持原行为），0=关闭
 float Custom_DPI_Scale = 0;
 bool isGenshin = 1;
 bool Use_mobile_UI = 0;
@@ -74,6 +75,8 @@ const DECLSPEC_ALIGN(32) int8_t g_HexLookup[256] = {
 #define SSE2_Support 0b0001
 #define AVX2_Support 0b0010
 #define AVX512_Support 0b0100
+#define BlockNumPerScan 16UL
+
 
 static uint8_t InitCPUFeatures()
 {
@@ -122,11 +125,11 @@ typedef struct {
 
 
 
-__declspec(noinline) static void Get_mask_avx512(LPVOID data, LPVOID maskout, size_t masksize, uint8_t searchbyte)
+__declspec(noinline) static void Get_mask_avx512(LPVOID data, LPVOID maskout, uint8_t searchbyte)
 {
     __m512i firstByteVec = _mm512_set1_epi8((char)searchbyte);
     uint64_t* maskBytes = (uint64_t*)maskout;
-    for (size_t i = 0; i < masksize; ++i)
+    for (size_t i = 0; i < BlockNumPerScan; ++i)
     {
         __m512i blockVec = _mm512_loadu_si512((__m512i*)((uint8_t*)data + (i * sizeof(__m512i))));
         __mmask64 cmpMask = _mm512_cmpeq_epi8_mask(blockVec, firstByteVec);
@@ -136,11 +139,11 @@ __declspec(noinline) static void Get_mask_avx512(LPVOID data, LPVOID maskout, si
 }
 
 
-__declspec(noinline) static void Get_mask_avx2(LPVOID data, LPVOID maskout, size_t masksize, uint8_t searchbyte)
+__declspec(noinline) static void Get_mask_avx2(LPVOID data, LPVOID maskout, uint8_t searchbyte)
 {
     __m256i firstByteVec = _mm256_set1_epi8((char)searchbyte);
     uint32_t* maskBytes = (uint32_t*)maskout;
-    for (size_t i = 0; i < masksize; ++i)
+    for (size_t i = 0; i < BlockNumPerScan; ++i)
     {
         __m256i blockVec = _mm256_loadu_si256((__m256i*)((uint8_t*)data + (i * sizeof(__m256i))));
         __m256i cmpVec = _mm256_cmpeq_epi8(blockVec, firstByteVec);
@@ -150,11 +153,11 @@ __declspec(noinline) static void Get_mask_avx2(LPVOID data, LPVOID maskout, size
 }
 
 
-__declspec(noinline) static void Get_mask_sse(LPVOID data, LPVOID maskout, size_t masksize, uint8_t searchbyte)
+__declspec(noinline) static void Get_mask_sse(LPVOID data, LPVOID maskout, uint8_t searchbyte)
 {
     __m128i firstByteVec = _mm_set1_epi8((char)searchbyte);
     uint16_t* maskBytes = (uint16_t*)maskout;
-    for (size_t i = 0; i < masksize; ++i)
+    for (size_t i = 0; i < BlockNumPerScan; ++i)
     {
         __m128i blockVec = _mm_loadu_si128((__m128i*)((uint8_t*)data + (i * sizeof(__m128i))));
         __m128i cmpVec = _mm_cmpeq_epi8(blockVec, firstByteVec);
@@ -294,7 +297,7 @@ __declspec(noinline) static LPVOID PatternScanRegionEx(LPVOID startAddress, size
     }
 
     uint8_t* scanBytes = (uint8_t*)startAddress;
-    size_t scanEnd = regionSize - (patternLen + kSimdWidth);
+    size_t scanEnd = regionSize - (patternLen * 2);
     size_t scannedBytes = 0;
     LPVOID* resultBuffer = (LPVOID*)results->buffer;
     const size_t maxCount = results->maxCount - 1;
@@ -327,17 +330,17 @@ __declspec(noinline) static LPVOID PatternScanRegionEx(LPVOID startAddress, size
         }
         return startAddress;
     }
-    // 部分nop指令用来强制让编译器对其循环开头到16字节对齐
+    // 使用nop指令填充用来强制让编译器对loopstartpos到16字节对齐
     _mm_prefetch((const char*)(scanBytes), _MM_HINT_T0);
     if (g_cpuFeatures & AVX512_Support)
     {
         constexpr size_t avx512Width = sizeof(__m512i);
-        constexpr size_t avx512BlocksPerScan = 8;
+        constexpr size_t avx512BlocksPerScan = BlockNumPerScan;
         uint64_t combinedMasks[avx512BlocksPerScan];
-
+        scanEnd -= (avx512Width * avx512BlocksPerScan);
         while (scannedBytes <= scanEnd)
         {
-            Get_mask_avx512(scanBytes + scannedBytes, combinedMasks, avx512BlocksPerScan, firstNonWildcardByte);
+            Get_mask_avx512(scanBytes + scannedBytes, combinedMasks, firstNonWildcardByte);
             __nop(); __nop();
             for (int vectorIdx = 0; vectorIdx < avx512BlocksPerScan; vectorIdx++)
             {
@@ -403,12 +406,12 @@ __declspec(noinline) static LPVOID PatternScanRegionEx(LPVOID startAddress, size
     else if (g_cpuFeatures & AVX2_Support)
     {
         constexpr size_t avx2Width = sizeof(__m256i);
-        constexpr size_t avx2BlocksPerScan = 16;
+        constexpr size_t avx2BlocksPerScan = BlockNumPerScan;
         scanEnd -= (avx2Width * avx2BlocksPerScan);
         uint64_t combinedMasks[avx2BlocksPerScan / 2];
         while (scannedBytes <= scanEnd)
         {
-            Get_mask_avx2(scanBytes + scannedBytes, combinedMasks, avx2BlocksPerScan, firstNonWildcardByte);
+            Get_mask_avx2(scanBytes + scannedBytes, combinedMasks, firstNonWildcardByte);
             __nop(); __nop();
             for (int maskIdx = 0; maskIdx < (avx2BlocksPerScan / 2); maskIdx++)
             {
@@ -473,13 +476,13 @@ __declspec(noinline) static LPVOID PatternScanRegionEx(LPVOID startAddress, size
     else
     {
         constexpr size_t sse2Width = sizeof(__m128i);
-        constexpr size_t sse2BlocksPerScan = 16;
+        constexpr size_t sse2BlocksPerScan = BlockNumPerScan;
         scanEnd -= (sse2Width * sse2BlocksPerScan);
 
         uint64_t combinedMasks[sse2BlocksPerScan / 4];
         while (scannedBytes <= scanEnd)
         {
-            Get_mask_sse(scanBytes + scannedBytes, combinedMasks, sse2BlocksPerScan, firstNonWildcardByte);
+            Get_mask_sse(scanBytes + scannedBytes, combinedMasks, firstNonWildcardByte);
 
             for (int maskIdx = 0; maskIdx < (sse2BlocksPerScan / 4); maskIdx++)
             {
@@ -841,6 +844,9 @@ static bool WriteConfig(int fps)
     }
     {
         content += L"PowerSaveTarget=" + std::to_wstring(PowerSave_target) + L"\n";
+	}
+	{
+        content += L"PowerSaveEnable=" + std::to_wstring(PowerSaveEnable) + L"\n";
     }
     {
         content += L"EnableErrorMsg=" + std::to_wstring(ErrorMsg_EN) + L"\n";
@@ -1245,6 +1251,7 @@ static bool LoadConfig()
     Target_set_60 = reader.GetInteger(L"Setting", L"GenShinTarget60", Target_set_60);
     Custom_DPI_Scale = reader.GetFloat(L"Setting", L"CustomDPIScale", Custom_DPI_Scale);
     PowerSave_target = reader.GetInteger(L"Setting", L"PowerSaveTarget", PowerSave_target);
+    PowerSaveEnable = reader.GetBoolean(L"Setting", L"PowerSaveEnable", PowerSaveEnable);
     ErrorMsg_EN = reader.GetBoolean(L"Setting", L"EnableErrorMsg", ErrorMsg_EN);
     AutoExit = reader.GetBoolean(L"Setting", L"AutoExit", AutoExit);
     isHook = reader.GetBoolean(L"Setting", L"IsHookGameSet", isHook);
@@ -1403,6 +1410,7 @@ typedef struct Hook_func_list
 	uint32_t Grph_inputcl_VA;
     //---------sfl---------//
     uint64_t Func_getDPI;
+    uint64_t Func_isMobileGamePad;
 }Hook_func_list, *PHook_func_list;
 
 typedef struct inject_arg
@@ -1479,7 +1487,7 @@ static uint64_t inject_patch(HANDLE Tar_handle, LPVOID Tar_ModBase, LPVOID _ptr_
 
     uint64_t hook_info_ptr = ((uint64_t)_sc_buffer + 0x2000);
     PHook_func_list GI_Func = (PHook_func_list)arg->PfuncList;
-    if (arg->P_UnityWndclass)
+    if (arg->P_UnityWndclass && PowerSaveEnable)
     {
         *(uint64_t*)(_sc_buffer + 0x30) = (uint64_t)Remote_payload_buffer + PowerSaveSet_FuncVA;
         *(uint64_t*)(_sc_buffer + PowerSaveSet_FuncVA + 0x10) = arg->P_UnityWndclass;
@@ -1547,7 +1555,7 @@ static uint64_t inject_patch(HANDLE Tar_handle, LPVOID Tar_ModBase, LPVOID _ptr_
                 hook_info_ptr = (uint64_t)hook_info_ptr + sizeof(hooked_func_struct);
             }
         }
-
+		//for GI mobile ui set, once only, remove the hook after set ui
         if (GI_Func->UI_unhook_time)
         {
             *(uint64_t*)(_sc_buffer + 0x40) = GI_Func->UI_unhook_time;
@@ -1582,6 +1590,28 @@ static uint64_t inject_patch(HANDLE Tar_handle, LPVOID Tar_ModBase, LPVOID _ptr_
             }
 
             hook_info_ptr = (uint64_t)hook_info_ptr + sizeof(hooked_func_struct);
+        }
+        if (GI_Func->Func_isMobileGamePad)
+        {
+            Phooked_func_struct PgetMobilePad = (Phooked_func_struct)hook_info_ptr;
+            uint8_t patch_code[] =
+            {
+                0x31, 0xC0,              // xor eax, eax
+                0x83, 0xF9, 0x02,        // cmp ecx, 2
+                0x0F, 0x94, 0xC0,        // sete al
+                0xC3,                    // ret
+                0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC
+            };
+			PgetMobilePad->hookedpart = *(__m128i*)patch_code;
+			PgetMobilePad->func_addr = GI_Func->Func_isMobileGamePad;
+            if (!ReadProcessMemoryInternal(Tar_handle, (void*)PgetMobilePad->func_addr, (void*)&PgetMobilePad->orgpart, 0x10, 0))
+            {
+                Show_Error_Msg(L"Failed ReadFunc 2 (GI_mobile_pad)");
+            }
+            if (!WriteProcessMemoryInternal(Tar_handle, (void*)PgetMobilePad->func_addr, (void*)&PgetMobilePad->hookedpart, 0x10, 0))
+            {
+                Show_Error_Msg(L"Failed WriteFunc 2 (GI_mobile_pad)");
+            }
         }
     }
 __exit_block:
@@ -1943,7 +1973,7 @@ int main(/*int argc, char** argvA*/void)
         Show_Error_Msg(L"Get Console HWND Failed!");
     }
     
-    wprintf_s(L"FPS unlocker 2.9.4\n\nThis program is OpenSource in this link\n https://github.com/winTEuser/Genshin_StarRail_fps_unlocker \n这个程序开源,链接如上\n\nNTKver: %u\nNTDLLver: %u\n", (uint32_t)*(uint16_t*)(0x7FFE0260), ParseOSBuildBumber());
+    wprintf_s(L"FPS unlocker 2.9.5\n\nThis program is OpenSource in this link\n https://github.com/winTEuser/Genshin_StarRail_fps_unlocker \n这个程序开源,链接如上\n\nNTKver: %u\nNTDLLver: %u\n", (uint32_t)*(uint16_t*)(0x7FFE0260), ParseOSBuildBumber());
 
     if (NTSTATUS r = init_API())
     {
@@ -2172,9 +2202,12 @@ __Get_target_sec:
                 address = (int64_t)PatternScanRegionEx(Copy_Text_VA, Text_Vsize, "FF E1", &info);
                 if (address)
                 {
-                    DWORD64 randnum;
-					_rdrand64_step(&randnum);
-                    address = buffer[((randnum ^ (DWORD64)address) % (info.count + 1))];
+                    do
+                    {
+                        DWORD64 randnum;
+                        _rdrand64_step(&randnum);
+                        address = buffer[((randnum ^ (DWORD64)address) % (info.count + 1))];
+                    } while ((address & 0xF));
                     injectarg.payloadoep = address - (uintptr_t)Copy_Text_VA + (uintptr_t)Text_Remote_RVA;
                 }
 				VirtualFree_Internal(buffer, 0, MEM_RELEASE);
@@ -2185,7 +2218,7 @@ __Get_target_sec:
     if (isGenshin)
     {
         //66 0F 6E 0D ?? ?? ?? ?? 0F 57 C0 0F 5B C9
-        address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "66 0F 6E 0D ?? ?? ?? ?? 0F 57 C0 0F 5B C9");//5.5
+        address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "66 0F 6E 0D ?? ?? ?? ?? 0F 57 C0 0F 5B C9 0F 29");//5.5
         if (address)
         {
             int64_t rip = address;
@@ -2230,7 +2263,8 @@ __Get_target_sec:
         return 0;
     }
     else
-    {//HKSR_pattern
+    {   
+        //HKSR_pattern
         isHook = 0;
         address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "66 0F 6E 05 ?? ?? ?? ?? F2 0F 10 3D ?? ?? ?? ?? 0F 5B C0"); //ver 1.0 - last
         if (address)
@@ -2310,20 +2344,36 @@ __genshin_il:
         }
         if (isHook)
         {
-            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 89 F1 E8 ?? ?? ?? ?? 8B 3D ?? ?? ?? ?? 48 8B 0D");
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 89 FE 48 89 F9 E8 ?? ?? ?? ?? 8B 0D");
             if (address)
             {
                 int64_t rip = address;
-                rip += 10;
+                rip += 0xD;
                 rip += *(int32_t*)rip;
                 rip += 4;
                 injectarg.Pfps = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
             }
+            else if (address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 89 F1 E8 ?? ?? ?? ?? 8B 3D ?? ?? ?? ?? 48 8B 0D"))
+            {
+                int64_t rip = (int64_t)address;
+                rip += 10;
+                rip += *(int32_t*)rip;
+                rip += 4;
+                injectarg.Pfps = rip - (uintptr_t)Copy_Text_VA + (uintptr_t)Text_Remote_RVA;
+            }
+            else isHook = 0;
         }
-        else isHook = 0;
+        
         //verfiyhook
-        address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? EB 0D 48 89 F1 BA 02 00 00 00 E8 ?? ?? ?? ?? 48 89 F1 31 D2");
+        address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "44 8B 86 ?? ?? ?? ?? 48 8B 90 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 F1 31 D2 41 B0 01");
         if (address)
+        {
+            int64_t rip = address;
+            rip += 0xF;
+            rip += *(int32_t*)(rip)+4;
+            injectarg.verfiy = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+        }
+        else if (address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? EB 0D 48 89 F1 BA 02 00 00 00 E8 ?? ?? ?? ?? 48 89 F1 31 D2")) //before 7.2
         {
             int64_t rip = address;
             rip += 0x1;
@@ -2381,11 +2431,11 @@ __genshin_il:
             {
                 Use_mobile_UI = 0;
             }
-            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 8B 05 ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? 48 8B B8 ?? ?? ?? ?? 48 85 FF 0F 84 ?? ?? ?? ?? 83 BF ?? ?? ?? ?? 03");
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 8B B8 ?? ?? ?? ?? 48 85 FF 0F 84 ?? ?? ?? ?? 83 BF ?? ?? ?? ?? 03");
             if (address)
             {
                 int64_t rip = address;
-                rip += 0x10;
+                rip += 0x3;
                 GI_Func.Grph_inputcl_VA = *(int32_t*)(rip);
             }
             else
@@ -2401,6 +2451,11 @@ __genshin_il:
                     int64_t rip = (int64_t)address;
                     rip += 0x4;
                     rip += *(int32_t*)(rip)+4;
+                    if (*(uint8_t*)rip == 0xE9)
+                    {
+                        rip += 0x1;
+                        rip += *(int32_t*)(rip)+4;
+                    }
                     GI_Func.Func_getDPI = rip - (uintptr_t)Copy_Text_VA + (uintptr_t)Text_Remote_RVA;
                 }
                 else
@@ -2408,11 +2463,38 @@ __genshin_il:
                     Show_Error_Msg(L"Get DPI_Scale Fail !");
                 }
             }
-
+            //8B 88 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 F1 89 C2 E8 ?? ?? ?? ?? 48 89 F1
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "8B 88 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 F1 89 C2 E8 ?? ?? ?? ?? 48 89 F1");
+            if (address)
+            {
+                int64_t rip = (int64_t)address;
+                rip += 0x7;
+                rip += *(int32_t*)(rip)+4;
+                GI_Func.Func_isMobileGamePad = rip - (uintptr_t)Copy_Text_VA + (uintptr_t)Text_Remote_RVA;
+            }
+            else if (address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 8B 80 ?? ?? ?? ?? 48 85 C0 74 0F 8B 88 ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 75"))
+            {
+                int64_t rip = address;
+                rip += 0x13;
+                rip += *(int32_t*)(rip)+4;
+                GI_Func.Func_isMobileGamePad = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+            }
+            else
+            {
+                Show_Error_Msg(L"Get Func_isMobileGamePad Fail !");
+            }
             //Unhook_hook
             //old 48 89 F1 E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 80 B9 ?? ?? ?? ?? 00
-            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 0D");
+            //E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 D9 E8
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 D9 E8");
             if (address)
+            {
+                int64_t rip = address;
+                rip += 0x9;
+                rip += *(int32_t*)(rip)+4;
+                GI_Func.UI_unhook_time = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+            }
+            else if (address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 0D"))
             {
                 int64_t rip = address;
                 rip += 0x9;
