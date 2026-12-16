@@ -2698,6 +2698,7 @@ static int __stdcall sparxie_hoyo_bootstrap_impl(
     g_sparxie_stage = 1;
     isHook = 1;
     PowerSave_target = (uint32_t)(background_fps >= 10 && background_fps <= 1000 ? background_fps : 10);
+    PowerSaveEnable = (background_fps_limit_enabled != 0) ? 1 : 0;
     is_old_version = 0;
     AutoExit = 1; // 不进入控制台热键循环
     _main_state = 1;
@@ -2828,7 +2829,7 @@ static int __stdcall sparxie_hoyo_bootstrap_impl(
     if (isGenshin)
     {
         // 原神 pfps 扫描（与 main() 相同分支）
-        address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "66 0F 6E 0D ?? ?? ?? ?? 0F 57 C0 0F 5B C9");
+        address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "66 0F 6E 0D ?? ?? ?? ?? 0F 57 C0 0F 5B C9 0F 29");
         if (address)
         {
             int64_t rip = address + 4;
@@ -2933,18 +2934,32 @@ static int __stdcall sparxie_hoyo_bootstrap_impl(
             {
                 if (isHook && fps_unlock_enabled)
                 {
-                    address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 89 F1 E8 ?? ?? ?? ?? 8B 3D ?? ?? ?? ?? 48 8B 0D");
+                    address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 89 FE 48 89 F9 E8 ?? ?? ?? ?? 8B 0D");
                     if (address)
+                    {
+                        int64_t rip = address + 0xD;
+                        rip += *(int32_t*)rip;
+                        rip += 4;
+                        injectarg.Pfps = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+                    }
+                    else if ((address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 89 F1 E8 ?? ?? ?? ?? 8B 3D ?? ?? ?? ?? 48 8B 0D")))
                     {
                         int64_t rip = address + 10;
                         rip += *(int32_t*)rip;
                         rip += 4;
                         injectarg.Pfps = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
                     }
+                    else isHook = 0;
                 }
 
-                address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? EB 0D 48 89 F1 BA 02 00 00 00 E8 ?? ?? ?? ?? 48 89 F1 31 D2");
+                address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "44 8B 86 ?? ?? ?? ?? 48 8B 90 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 F1 31 D2 41 B0 01");
                 if (address)
+                {
+                    int64_t rip = address + 0xF;
+                    rip += *(int32_t*)rip + 4;
+                    injectarg.verfiy = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+                }
+                else if ((address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? EB 0D 48 89 F1 BA 02 00 00 00 E8 ?? ?? ?? ?? 48 89 F1 31 D2")))
                 {
                     int64_t rip = address + 1;
                     rip += *(int32_t*)rip + 4;
@@ -2996,11 +3011,11 @@ static int __stdcall sparxie_hoyo_bootstrap_impl(
             {
                 Use_mobile_UI = 0;
             }
-            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 8B 05 ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? 48 8B B8 ?? ?? ?? ?? 48 85 FF 0F 84 ?? ?? ?? ?? 83 BF ?? ?? ?? ?? 03");
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 8B B8 ?? ?? ?? ?? 48 85 FF 0F 84 ?? ?? ?? ?? 83 BF ?? ?? ?? ?? 03");
             if (address)
             {
                 int64_t rip = address;
-                rip += 0x10;
+                rip += 0x3;
                 GI_Func.Grph_inputcl_VA = *(int32_t*)(rip);
             }
             else
@@ -3016,6 +3031,11 @@ static int __stdcall sparxie_hoyo_bootstrap_impl(
                     int64_t rip = (int64_t)address;
                     rip += 0x4;
                     rip += *(int32_t*)(rip)+4;
+                    if (*(uint8_t*)rip == 0xE9)
+                    {
+                        rip += 0x1;
+                        rip += *(int32_t*)(rip)+4;
+                    }
                     GI_Func.Func_getDPI = rip - (uintptr_t)Copy_Text_VA + (uintptr_t)Text_Remote_RVA;
                 }
                 else
@@ -3024,10 +3044,37 @@ static int __stdcall sparxie_hoyo_bootstrap_impl(
                 }
             }
 
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "8B 88 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 F1 89 C2 E8 ?? ?? ?? ?? 48 89 F1");
+            if (address)
+            {
+                int64_t rip = (int64_t)address;
+                rip += 0x7;
+                rip += *(int32_t*)(rip)+4;
+                GI_Func.Func_isMobileGamePad = rip - (uintptr_t)Copy_Text_VA + (uintptr_t)Text_Remote_RVA;
+            }
+            else if ((address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "48 8B 80 ?? ?? ?? ?? 48 85 C0 74 0F 8B 88 ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0 75")))
+            {
+                int64_t rip = address;
+                rip += 0x13;
+                rip += *(int32_t*)(rip)+4;
+                GI_Func.Func_isMobileGamePad = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+            }
+            else
+            {
+                Show_Error_Msg(L"Get Func_isMobileGamePad Fail !");
+            }
+
             //Unhook_hook
             //old 48 89 F1 E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 80 B9 ?? ?? ?? ?? 00
-            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 0D");
+            address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 89 D9 E8");
             if (address)
+            {
+                int64_t rip = address;
+                rip += 0x9;
+                rip += *(int32_t*)(rip)+4;
+                GI_Func.UI_unhook_time = rip - (int64_t)Copy_Text_VA + (int64_t)Text_Remote_RVA;
+            }
+            else if ((address = (int64_t)PatternScan_Region(Copy_Text_VA, Text_Vsize, "E8 ?? ?? ?? ?? 48 89 D9 E8 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 0D")))
             {
                 int64_t rip = address;
                 rip += 0x9;

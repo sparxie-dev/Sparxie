@@ -28,9 +28,8 @@ subtree 靠历史里的 `git-subtree-dir` / `git-subtree-split` 记录找上次�
 
 ## 当前基线
 
-- 上游提交：`4ba09224c68b8a82ec041517b144ee3287884a8c`
-- 导入日期：2026-08-15
-- 2026-11-26 重建 subtree 记录（历史整理时丢失）；导入时的目录与该上游提交的文件树一致。
+- 上游提交：`5ba5218`（2026-12-17 通过 `git subtree pull --squash` 从上游 `main` 同步，含 `069e019a35532700e60bbc8d96394a574b0b4e9d`「update GI pattern」及 `PowerSaveEnable` / `Func_isMobileGamePad` / SIMD 扫描更新）
+- 上次基线：`4ba09224c68b8a82ec041517b144ee3287884a8c`（导入日期：2026-08-15；2026-11-26 重建 subtree 记录）
 - subtree 记录：`git log --grep="^git-subtree-dir: native/HoyoTouchCore/upstream" -1`
 
 ## 保持原样约束
