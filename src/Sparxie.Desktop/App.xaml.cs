@@ -31,10 +31,18 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var startupUri = UrlProtocol.FindUriArgument(GetCommandLineArguments(args));
+        var startup = StartupArguments.Parse(GetCommandLineArguments(args));
+        if (!string.IsNullOrWhiteSpace(startup.DataDir)
+            && !Sparxie.Infrastructure.Configuration.AppDataDirectory.TrySetOverride(startup.DataDir, out var dataDirError))
+        {
+            DesktopLog.Write($"忽略无效的 --data-dir 参数：{startup.DataDir}", dataDirError);
+        }
+
+        var startupUri = startup.StartupUri;
+        var instanceName = startup.ResolveInstanceName();
 
         // 同一会话已有实例在运行：通知它显示窗口（必要时转发 sparxie:// 链接），本进程直接退出。
-        _singleInstance = SingleInstance.TryAcquire(OnSecondInstanceActivated, startupUri);
+        _singleInstance = SingleInstance.TryAcquire(OnSecondInstanceActivated, startupUri, instanceName);
         if (_singleInstance is null)
         {
             Environment.Exit(0);

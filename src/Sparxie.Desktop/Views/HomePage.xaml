@@ -256,10 +256,11 @@
                     </Border>
                     <Grid Width="320" Height="68" CornerRadius="34"
                           Background="{ThemeResource GlassOverlayBrush}">
-                        <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                        <Button x:Name="LaunchButton" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                 BorderThickness="0" CornerRadius="34" FontSize="22" FontWeight="Bold"
                                 Style="{ThemeResource AccentButtonStyle}"
                                 Command="{Binding Home.LaunchCommand}"
+                                AutomationProperties.AutomationId="LaunchButton"
                                 AutomationProperties.Name="{Binding Home.LaunchAutomationName}">
                             <Button.Resources>
                                 <StaticResource x:Key="AccentButtonBackground" ResourceKey="StartButtonBrush" />

@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Sparxie.Infrastructure.Configuration;
 
 /// <summary>
@@ -8,8 +10,33 @@ namespace Sparxie.Infrastructure.Configuration;
 public static class AppDataDirectory
 {
     private const string AppDirectoryPrefix = "app-";
+    private static string? _override;
 
-    public static string Resolve() => Resolve(AppContext.BaseDirectory);
+    /// <summary>测试/调试场景覆写数据根目录（如 --data-dir）；传 null 或空白时恢复默认解析。</summary>
+    public static void SetOverride(string? directory)
+    {
+        _override = string.IsNullOrWhiteSpace(directory)
+            ? null
+            : Path.GetFullPath(directory.Trim().Trim('"'));
+    }
+
+    /// <summary>尝试覆写数据根目录；路径非法时保持现状并返回 false 与异常信息。</summary>
+    public static bool TrySetOverride(string? directory, [NotNullWhen(false)] out Exception? error)
+    {
+        try
+        {
+            SetOverride(directory);
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            error = ex;
+            return false;
+        }
+    }
+
+    public static string Resolve() => _override ?? Resolve(AppContext.BaseDirectory);
 
     public static string Resolve(string baseDirectory)
     {

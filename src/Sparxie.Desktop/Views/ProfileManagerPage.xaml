@@ -73,7 +73,8 @@
                 </ListView.ItemTemplate>
             </ListView>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button MinHeight="48" Padding="16,0" Click="AddProfileClick"
+                <Button x:Name="AddProfileButton" MinHeight="48" Padding="16,0" Click="AddProfileClick"
+                        AutomationProperties.AutomationId="AddProfileButton"
                         AutomationProperties.Name="添加配置">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE710;" FontSize="14" />
@@ -81,7 +82,8 @@
                     </StackPanel>
                 </Button>
                 <!-- 更多：复制 / 删除放在这里（删除只有存在多套配置时才出现），避免误触也不占表单位置。 -->
-                <Button Width="48" Height="48" Padding="0"
+                <Button x:Name="MoreProfileActionsButton" Width="48" Height="48" Padding="0"
+                        AutomationProperties.AutomationId="MoreProfileActionsButton"
                         AutomationProperties.Name="更多配置操作" ToolTipService.ToolTip="更多配置操作">
                     <FontIcon Glyph="&#xE712;" FontSize="16" />
                     <Button.Flyout>
@@ -142,11 +144,13 @@
                                                            Foreground="{ThemeResource GlassMutedTextBrush}" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Grid>
-                                        <TextBox Header="名称" MinHeight="48" Text="{Binding DisplayName, Mode=TwoWay}" KeyDown="CommitOnEnter"
+                                        <TextBox x:Name="ProfileNameTextBox" Header="名称" MinHeight="48" Text="{Binding DisplayName, Mode=TwoWay}" KeyDown="CommitOnEnter"
+                                                 AutomationProperties.AutomationId="ProfileNameTextBox"
                                                  Visibility="{Binding DataContext.Profiles.ShowProfileName, ElementName=ProfileRoot, Converter={StaticResource BoolToVisibilityConverter}}" />
                                         <!-- 路径很长：输入框独占一整行并自动换行显示全（悬停也能看到完整路径），按钮放到下面一行。 -->
                                         <StackPanel Spacing="8">
-                                            <TextBox Header="游戏 EXE" MinHeight="48" TextWrapping="Wrap" AcceptsReturn="False"
+                                            <TextBox x:Name="ProfileExecutableTextBox" Header="游戏 EXE" MinHeight="48" TextWrapping="Wrap" AcceptsReturn="False"
+                                                     AutomationProperties.AutomationId="ProfileExecutableTextBox"
                                                      Text="{Binding ExecutablePath, Mode=TwoWay}" KeyDown="CommitOnEnter"
                                                      ToolTipService.ToolTip="{Binding ExecutablePath}" />
                                             <StackPanel Orientation="Horizontal" Spacing="8">
