@@ -289,7 +289,7 @@
                                                       AutomationProperties.Name="启用触控 UI 缩放覆盖" />
                                         <controls:NumberStepper Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Right"
                                                                 Label="触控 UI 缩放"
-                                                                Margin="0,8,0,0" Minimum="100" Maximum="500" Step="5"
+                                                                Margin="0,8,0,0" Minimum="100" Maximum="500" Step="50"
                                                                 IsEnabled="{Binding GenshinTouchUiScaleOverrideEnabled}"
                                                                 Value="{Binding GenshinTouchUiScalePercent, Mode=TwoWay}" />
                                         <Grid.RowDefinitions>

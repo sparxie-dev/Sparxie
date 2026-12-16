@@ -50,7 +50,7 @@
             </SelectorBar>
 
             <TextBox x:Name="SearchInput" Grid.Row="0" Grid.Column="2" MinHeight="44" MinWidth="240" MaxWidth="320"
-                     HorizontalAlignment="Right" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                     Padding="12,11,12,11" HorizontalAlignment="Right" VerticalAlignment="Center" VerticalContentAlignment="Center"
                      PlaceholderText="搜索插件名称、作者或标识…"
                      Text="{Binding PluginMarket.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      AutomationProperties.Name="搜索插件" />
@@ -126,7 +126,7 @@
 
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                           Visibility="{Binding PluginMarket.HasItems, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <ItemsControl ItemsSource="{Binding PluginMarket.FilteredItems}" Padding="20,16">
+                                <ItemsControl ItemsSource="{Binding PluginMarket.FilteredItems}" Margin="20,16">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:PluginMarketItemViewModel">
                                             <Grid Margin="0,0,0,10" Tapped="OnCardTapped" Background="Transparent">
