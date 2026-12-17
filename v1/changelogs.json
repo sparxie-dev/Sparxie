@@ -2,6 +2,13 @@
   "schema_version": 1,
   "entries": [
     {
+      "version": "0.4.0",
+      "title": "v0.4.0",
+      "published_at": "2026-12-17T11:15:37Z",
+      "prerelease": false,
+      "body": "## v0.4.0\n\n常规更新与问题修复。"
+    },
+    {
       "version": "0.4.0-preview.1",
       "title": "v0.4.0-preview.1",
       "published_at": "2026-12-16T20:47:22Z",
