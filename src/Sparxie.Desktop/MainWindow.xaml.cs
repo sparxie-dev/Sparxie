@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
         TryConfigureWindow();
         TrySetWindowIcon();
+        InitializeOcclusionMonitor();
         AppWindow.Closing += OnAppWindowClosing;
         AppWindow.Changed += (_, args) =>
         {
@@ -290,22 +291,24 @@ public sealed partial class MainWindow : Window
         else if (e.PropertyName == nameof(HomeViewModel.BackgroundVideoPath))
         {
             UpdateWindowVideo();
+            UpdateOcclusionPollTimer();
         }
-        else if (e.PropertyName is nameof(HomeViewModel.IsBackgroundPaused) or nameof(HomeViewModel.HasAnyActiveGame))
+        else if (e.PropertyName == nameof(HomeViewModel.IsBackgroundPaused))
         {
             ApplyVideoPause();
+            UpdateOcclusionPollTimer();
         }
     }
 
     private bool ShouldPlayVideo() =>
         !string.IsNullOrEmpty(_viewModel.Home.BackgroundVideoPath)
         && !_windowHidden
-        && !_viewModel.Home.IsBackgroundPaused
-        && !_viewModel.Home.HasAnyActiveGame;
+        && !_windowOccluded
+        && !_viewModel.Home.IsBackgroundPaused;
 
     /// <summary>
     /// 动态背景：静音循环，盖在静态图上。
-    /// 不可见 / 暂停 / 游戏运行 / 无视频时淡入静态遮罩并在过渡后彻底释放解码器与显存；恢复时按需重建。
+    /// 不可见 / 被全屏或无边框窗口遮挡 / 暂停 / 无视频时淡入静态遮罩并在过渡后彻底释放解码器与显存；恢复时按需重建。
     /// </summary>
     private async void UpdateWindowVideo()
     {
@@ -550,7 +553,7 @@ public sealed partial class MainWindow : Window
     private int _releaseVersion;
     private int _loopSeeking;
 
-    /// <summary>按窗口可见性、暂停状态与游戏运行状态决定视频层显示、播放或延迟释放。</summary>
+    /// <summary>按窗口可见性与暂停状态决定视频层显示、播放或延迟释放。</summary>
     private void ApplyVideoPause()
     {
         if (!ShouldPlayVideo())
@@ -627,6 +630,61 @@ public sealed partial class MainWindow : Window
 
     private bool _videoOpened;
     private bool _windowHidden;
+    private bool _windowOccluded;
+    private bool _windowActive = true;
+    private FullscreenOcclusionMonitor? _occlusionMonitor;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _occlusionPollTimer;
+
+    private void InitializeOcclusionMonitor()
+    {
+        var hwnd = WindowNative.GetWindowHandle(this);
+        _occlusionMonitor = new FullscreenOcclusionMonitor(hwnd, OnWindowOcclusionChanged);
+        _occlusionPollTimer = DispatcherQueue.CreateTimer();
+        _occlusionPollTimer.Interval = TimeSpan.FromSeconds(2);
+        _occlusionPollTimer.Tick += (_, _) => _occlusionMonitor?.Refresh();
+        _windowOccluded = _occlusionMonitor.Refresh();
+        UpdateOcclusionPollTimer();
+    }
+
+    private void OnWindowOcclusionChanged(bool occluded)
+    {
+        if (_windowOccluded == occluded)
+        {
+            return;
+        }
+
+        _windowOccluded = occluded;
+        ApplyVideoPause();
+        UpdateOcclusionPollTimer();
+    }
+
+    /// <summary>
+    /// 仅在启动器失活、可见且存在未暂停的动态背景时启用低频兜底检测，
+    /// 用于捕获前台游戏先以窗口模式激活、随后再切入全屏/无边框全屏的场景。
+    /// </summary>
+    private void UpdateOcclusionPollTimer()
+    {
+        if (_occlusionPollTimer is null)
+        {
+            return;
+        }
+
+        var shouldPoll = !_windowActive
+            && !_windowHidden
+            && !string.IsNullOrEmpty(_viewModel.Home.BackgroundVideoPath)
+            && !_viewModel.Home.IsBackgroundPaused;
+        if (shouldPoll)
+        {
+            if (!_occlusionPollTimer.IsRunning)
+            {
+                _occlusionPollTimer.Start();
+            }
+        }
+        else if (_occlusionPollTimer.IsRunning)
+        {
+            _occlusionPollTimer.Stop();
+        }
+    }
 
     /// <summary>主窗口完全不可见：被隐藏（托盘）或最小化。</summary>
     private void UpdateWindowHidden()
@@ -637,6 +695,7 @@ public sealed partial class MainWindow : Window
         {
             _windowHidden = hidden;
             ApplyVideoPause();
+            UpdateOcclusionPollTimer();
         }
     }
 
@@ -930,13 +989,16 @@ public sealed partial class MainWindow : Window
 
     private void OnFirstActivated(object sender, WindowActivatedEventArgs args)
     {
+        _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         // 窗口被激活时重新检测一次游戏进程（别的启动器可能启动 / 退出了游戏）。
-        if (args.WindowActivationState != WindowActivationState.Deactivated)
+        if (_windowActive)
         {
             _ = _viewModel.Home.RefreshGameProcessAsync();
         }
 
         UpdateWindowHidden();
+        _occlusionMonitor?.Refresh();
+        UpdateOcclusionPollTimer();
         ApplyVideoPause();
         // 系统会在激活时恢复上次保存的窗口摆放，覆盖构造期设置；延迟到恢复完成后再按 DPI 定尺寸。
         if (_sized)
@@ -1022,6 +1084,10 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosed(object sender, WindowEventArgs args)
     {
+        _occlusionPollTimer?.Stop();
+        _occlusionPollTimer = null;
+        _occlusionMonitor?.Dispose();
+        _occlusionMonitor = null;
         ReleaseVideoPlayer();
         App.ReleaseSingleInstance();
         _viewModel.Home.FlushActivePlaytime();
